@@ -48,6 +48,34 @@ def test_tts_failure_falls_back_to_text(monkeypatch):
     assert r["audio_base64"] is None and r["warnings"]
 
 
+def test_card_complaint_reaches_nlu_and_exposes_topic(monkeypatch):
+    monkeypatch.setattr(llm, "chat_json", lambda *a, **k: (
+        Nlu("faq", "card_issues"), type("Result", (), {"model": "fake"})()))
+    client = TestClient(server.app)
+    r = client.post("/api/turn-text", json={
+        "text": "My credit card keeps getting declined.", "speak": False,
+    }).json()
+    assert (r["intent"], r["topic"]) == ("faq", "card_issues")
+    client.post("/api/reset")
+
+
+def test_repeated_asr_syllables_retry_once(monkeypatch):
+    replies = iter(["lalala" * 10, "ile mam na koncie"])
+    calls = []
+
+    def transcribe(wav, language=None):
+        calls.append(language)
+        return type("Result", (), {"text": next(replies), "language": "pl"})()
+
+    monkeypatch.setattr(server.asr_client, "transcribe", transcribe)
+    monkeypatch.setattr(server, "_speak", lambda *args: (None, None))
+    result = server._process_audio(_wav())
+    assert calls == [None, "pl"]
+    assert (result["intent"], result["topic"]) == ("get_balance", None)
+    assert result["warnings"]
+    server.reset_state()
+
+
 def test_block_via_api_changes_real_bank(monkeypatch):
     class R:
         model = "fake"

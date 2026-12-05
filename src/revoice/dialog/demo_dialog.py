@@ -63,6 +63,7 @@ class DialogResult:
     model: str | None = None
     note: str | None = None
     lang: str = "pl"  # język odpowiedzi (do wyboru głosu TTS)
+    topic: str | None = None
 
 
 def _card_kind(card) -> str:
@@ -276,7 +277,7 @@ class DemoDialog:
         # Krótkie dopytanie „jakie?” po informacji o liczbie rachunków
         # powinno pokazać tę samą, aktualną listę zamiast trafiać do NLU.
         if self.last_listed_bills and re.fullmatch(r"(?:a\s+)?(?:jakie|ktore|które|jakich)\s*", folded):
-            return self._format_unpaid_bills()
+            return DialogResult(self._format_unpaid_bills(), "get_bills")
         if re.search(r"\b(jak mam na imi[eę]|jak si[eę] nazywam|what is my name|what's my name|whats my name)\b", folded):
             owner = f"{self.customer.first_name} {self.customer.last_name}"
             if L == "en":
@@ -325,7 +326,7 @@ class DemoDialog:
 
         # Jednoznaczne pytania o dane konta nie powinny zależeć od klasyfikacji LLM.
         folded_plain = self._fold_text(text)
-        if re.search(r"\b(karty|kart|card|cards)\b", folded_plain) and re.search(r"\b(jakie|jakich|jakie mam|status|pokaz|wymien|kredytow|debetow|credit|debit)\b", folded_plain):
+        if re.fullmatch(r"(?:status (?:mojej |moich )?kart\w*|(?:jakie mam|pokaz|wymien) (?:moje )?karty|(?:my )?(?:credit |debit )?card status)[?.! ]*", folded_plain):
             intent = "get_card_status"
             if re.search(r"\b(kredytow\w*|credit)\b", folded_plain):
                 slot = {"card": "credit"}
@@ -337,7 +338,7 @@ class DemoDialog:
             return DialogResult(reply, intent)
         if re.search(r"\b(saldo|ile mam (?:pieniedzy|na koncie)|stan konta)\b", folded_plain):
             return DialogResult(self._handle(Nlu("get_balance"), text), "get_balance")
-        if re.search(r"\b(rachunki|rachunkow|rachunkow|oplacone rachunki|nieoplacone rachunki)\b", folded_plain):
+        if re.fullmatch(r"(?:(?:pokaz|wymien) )?(?:moje )?(?:nieoplacone )?rachunki[?.! ]*", folded_plain):
             return DialogResult(self._handle(Nlu("get_bills"), text), "get_bills")
 
         # 3. Rozumienie wypowiedzi przez LLM (główny model, w razie błędu zapasowy).
@@ -370,7 +371,7 @@ class DemoDialog:
             reply = self._handle(nlu, text)
         except (KeyError, TypeError, ValueError, IndexError):
             reply = msg(L, "state_error")
-        return DialogResult(reply, nlu.intent, llm_ms, res.model)
+        return DialogResult(reply, nlu.intent, llm_ms, res.model, topic=nlu.topic)
 
     def _nlu_state(self) -> dict:
         """Minimalny stan demonstracyjnego klienta przekazywany do klasyfikacji i odpowiedzi."""
