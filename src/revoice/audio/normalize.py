@@ -6,6 +6,8 @@ import re
 import shutil
 import subprocess
 import wave
+from array import array
+import sys
 from dataclasses import dataclass
 
 MIN_SECONDS = 0.3
@@ -92,6 +94,31 @@ def wav_info(data: bytes) -> WavInfo | None:
             return WavInfo(rate, w.getnchannels(), w.getsampwidth(), w.getnframes() / rate)
     except (wave.Error, EOFError, ZeroDivisionError):
         return None
+
+
+def trim_quiet_edges(wav: bytes) -> bytes:
+    """Wytnij ciche brzegi z WAV PCM16 mono na potrzeby ponownej transkrypcji."""
+    with wave.open(io.BytesIO(wav)) as src:
+        rate = src.getframerate()
+        frames = src.readframes(src.getnframes())
+    samples = array("h", frames)
+    if sys.byteorder != "little":
+        samples.byteswap()
+    step = max(1, rate // 50)
+    energy = [sum(x * x for x in samples[i:i + step]) for i in range(0, len(samples), step)]
+    threshold = max(energy, default=0) * 0.01
+    active = [i for i, value in enumerate(energy) if value > threshold]
+    if not active:
+        return wav
+    start = max(0, active[0] * step - rate // 4)
+    end = min(len(samples), (active[-1] + 1) * step + rate // 4)
+    if end - start < MIN_SECONDS * rate:
+        return wav
+    out = io.BytesIO()
+    with wave.open(out, "wb") as dst:
+        dst.setparams((1, 2, rate, 0, "NONE", "not compressed"))
+        dst.writeframes(frames[start * 2:end * 2])
+    return out.getvalue()
 
 
 def _convert_with_ffmpeg(data: bytes) -> bytes:
