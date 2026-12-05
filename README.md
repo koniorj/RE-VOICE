@@ -1,4 +1,4 @@
-# RE:VOICE — głosowy asystent bankowy
+# RE:VOICE - głosowy asystent bankowy
 
 RE:VOICE pozwala rozmawiać z symulowanym bankiem przez mikrofon lub czat. Możesz sprawdzić saldo, ostatnie transakcje, karty, limity i rachunki. Asystent dopytuje o brakujące dane i prosi o potwierdzenie przed zmianą stanu, np. przed zablokowaniem karty lub opłaceniem rachunku. Rozmowa może być prowadzona po polsku lub po angielsku.
 
@@ -82,15 +82,15 @@ Przywitanie głosowe jest dostępne przez `GET /api/greeting`. W bieżącym prze
 
 Interaktywna dokumentacja Swagger jest dostępna po uruchomieniu aplikacji pod adresem [localhost:8000/docs](http://localhost:8000/docs).
 
-| Metoda i ścieżka | Dane wejściowe | Wynik |
-| --- | --- | --- |
-| `GET /api/health` | — | `{"status":"ok"}` potwierdza dostępność backendu. |
-| `GET /api/state` | — | `state` z kontem, kartami i rachunkami oraz `history` i `log` bieżącego demo. |
-| `POST /api/reset` | — | Reset stanu demo i historii na serwerze. Zwraca `status: "reset_ok"` i stan początkowy. |
-| `POST /api/turn-text` | JSON, np. `{"text":"saldo","speak":false}`. Pole `speak` domyślnie ma wartość `true`. | Odpowiedź asystenta dla tury tekstowej. |
-| `POST /api/turn-audio` | `multipart/form-data`, plik w polu `file`, np. WAV z `data/audio/`. | Transkrypcja i odpowiedź asystenta dla tury głosowej. |
-| `GET /api/greeting` | — | Tekst powitania, audio w base64 i ewentualne ostrzeżenia. |
-| `GET /api/tts-chunk/{job}/{index}` | Identyfikator `job` z `audio_next` i numer fragmentu od `1`. | Kolejny fragment WAV jako `audio_base64` oraz flaga `last`. |
+| Metoda i ścieżka                   | Dane wejściowe                                                                        | Wynik                                                                                   |
+| ---------------------------------- | ------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------- |
+| `GET /api/health`                  | —                                                                                     | `{"status":"ok"}` potwierdza dostępność backendu.                                       |
+| `GET /api/state`                   | —                                                                                     | `state` z kontem, kartami i rachunkami oraz `history` i `log` bieżącego demo.           |
+| `POST /api/reset`                  | —                                                                                     | Reset stanu demo i historii na serwerze. Zwraca `status: "reset_ok"` i stan początkowy. |
+| `POST /api/turn-text`              | JSON, np. `{"text":"saldo","speak":false}`. Pole `speak` domyślnie ma wartość `true`. | Odpowiedź asystenta dla tury tekstowej.                                                 |
+| `POST /api/turn-audio`             | `multipart/form-data`, plik w polu `file`, np. WAV z `data/audio/`.                   | Transkrypcja i odpowiedź asystenta dla tury głosowej.                                   |
+| `GET /api/greeting`                | —                                                                                     | Tekst powitania, audio w base64 i ewentualne ostrzeżenia.                               |
+| `GET /api/tts-chunk/{job}/{index}` | Identyfikator `job` z `audio_next` i numer fragmentu od `1`.                          | Kolejny fragment WAV jako `audio_base64` oraz flaga `last`.                             |
 
 Obie trasy `turn-*` zwracają `transcript`, `reply`, `intent`, `topic` (temat dla `faq`, w innych turach `null`), `lang`, `model`, bieżący `state` i `warnings`. `audio_base64` zawiera pierwszy fragment odpowiedzi, jeśli udało się go wygenerować. `audio_next` wskazuje kolejne fragmenty, jeśli są dostępne.
 
@@ -102,12 +102,12 @@ Po resecie demo prośba „Podaj saldo” powinna zwrócić **4 500,50 zł**. Pr
 
 Zapisany raport z jednego przebiegu klasyfikacji zawiera **14/14** zgodnych par `intent` i `topic`. To wynik pojedynczego uruchomienia, nie gwarancja skuteczności dla innych nagrań. Wybrane wyniki znajdują się w [raporcie CSV](tests/wyniki_RE_VOICE_20261205_161151.csv).
 
-| Nagranie | Intencja | Temat FAQ | Czas serwera |
-| --- | --- | --- | ---: |
-| `voice_p_005.wav` | `get_balance` | — | 8 475 ms |
-| `voice_p_007.wav` | `faq` | `card_issues` | 4 149 ms |
-| `voice_p_013.wav` | `get_transactions` | — | 3 803 ms |
-| `voice_p_014.wav` | `pay_bill` | — | 3 774 ms |
+| Nagranie          | Intencja           | Temat FAQ     | Czas serwera |
+| ----------------- | ------------------ | ------------- | -----------: |
+| `voice_p_005.wav` | `get_balance`      | —             |     8 475 ms |
+| `voice_p_007.wav` | `faq`              | `card_issues` |     4 149 ms |
+| `voice_p_013.wav` | `get_transactions` | —             |     3 803 ms |
+| `voice_p_014.wav` | `pay_bill`         | —             |     3 774 ms |
 
 ## Sprawdzenie poprawności działania
 
