@@ -8,6 +8,9 @@ class CardStatus(Enum):
     BLOCKED = "BLOCKED"
     EXPIRED = "EXPIRED"
 
+class CardType(Enum):
+    DEBET = "DEBET"
+    CREDIT = "CREDIT"
 
 class AccountStatus(Enum):
     ACTIVE = "ACTIVE"
@@ -29,14 +32,11 @@ class TransactionType(Enum):
     BILL_PAYMENT = "BILL_PAYMENT"
 
 class LimitType(Enum):
-    """Dzienne limity karty."""
-
-    ATM = "ATM"  # wypłaty z bankomatu
-    CARD = "CARD"  # płatności kartą
-    ONLINE = "ONLINE"  # płatności internetowe
+    ATM = "ATM"
+    CARD = "CARD"
+    ONLINE = "ONLINE"
 
 
-# Domyślne limity i dozwolone zakresy, w groszach.
 DEFAULT_LIMITS = {LimitType.ATM: 100_000, LimitType.CARD: 500_000, LimitType.ONLINE: 300_000}
 LIMIT_RANGES = {
     LimitType.ATM: (10_000, 1_000_000),
@@ -132,15 +132,19 @@ class Account:
     def add_transaction(self, transaction):
         self.transactions.append(transaction)
 
-
 class Card:
 
-    def __init__(self, card_id, last_four_digits, account, limits=None):
+    def __init__(self, card_id, card_type, last_four_digits, account, limits=None, credit_limit=0):
         self.card_id = card_id
+        self.card_type = card_type
         self.last_four_digits = last_four_digits
         self.account = account
         self.status = CardStatus.ACTIVE
-        self.limits = {**DEFAULT_LIMITS, **(limits or {})}  # dzienne limity w groszach
+        self.limits = {**DEFAULT_LIMITS, **(limits or {})}
+        self.credit_limit = credit_limit
+        self.credit_used = 0
+        if card_type == CardType.DEBET and credit_limit != 0:
+            raise ValueError("Debit card cannot have a credit limit")
 
     def is_blocked(self):
         return self.status == CardStatus.BLOCKED
@@ -167,6 +171,31 @@ class Card:
     def get_last_four_digits(self):
         return self.last_four_digits
 
+    def get_available_credit(self):
+        return self.credit_limit - self.credit_used
+
+    def has_sufficient_credit(self, amount):
+        return self.get_available_credit() >= amount
+
+    def use_credit(self, amount):
+        Account._validate_amount(amount)
+
+        if self.card_type != CardType.CREDIT:
+            raise ValueError("This is not a credit card")
+
+        if not self.has_sufficient_credit(amount):
+            raise ValueError("Credit limit exceeded")
+
+        self.credit_used += amount
+
+    def repay_credit(self, amount):
+        Account._validate_amount(amount)
+
+        if self.card_type != CardType.CREDIT:
+            raise ValueError("This is not a credit card")
+
+        self.credit_used -= amount
+
     def get_limit(self, limit_type: LimitType):
         return self.limits[limit_type]
 
@@ -183,6 +212,8 @@ class Card:
             raise ValueError("Limit out of range")
         self.limits[limit_type] = amount
 
+    def get_type(self):
+        return self.card_type
 
 class Transaction:
 

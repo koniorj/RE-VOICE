@@ -13,7 +13,7 @@ Przed confirm() stan banku się nie zmienia. Po EXECUTED cancel() jest odrzucane
 from uuid import uuid4
 from datetime import date
 
-from .model import LimitType, Customer, Account, Card, Bill, Transaction, TransactionType
+from .model import LimitType, Customer, Account, Card, Bill, Transaction, TransactionType, CardType
 class BankService:
 
     def __init__(self):
@@ -95,7 +95,15 @@ class BankService:
         if amount > card.get_limit(LimitType.CARD):
             raise ValueError("Daily limit exceeded")
         account = card.account
-        account.withdraw(amount)
+        account._validate_amount(amount)
+
+        if card.card_type == CardType.DEBET:
+            account.withdraw(amount)
+        elif card.card_type == CardType.CREDIT:
+            card.use_credit(amount)
+        else:
+            raise ValueError("Unknown card type")
+
         transaction = self._create_transaction(account, -amount, description, TransactionType.WITHDRAWAL)
         transaction.card_id = card_id
         return transaction
@@ -143,8 +151,8 @@ class BankService:
 
         return transaction
 
-    def pay_bill(self, account_id, bill_id):
-        account = self._get_account(account_id)
+    def pay_bill_with_card(self, card_id, bill_id):
+        card = self._get_card(card_id)
         bill = self.bills.get(bill_id)
 
         if bill is None:
@@ -153,24 +161,38 @@ class BankService:
         if bill.is_paid():
             raise ValueError("Bill already paid")
 
+        if not card.is_active():
+            raise ValueError("Card is not active")
+
         customer = self.customers.get(bill.customer_id)
+
         if customer is None:
             raise ValueError("Customer not found")
-        if account not in customer.get_accounts():
-            raise ValueError("This account does not belong to this customer")
 
-        if not account.has_sufficient_funds(bill.amount):
-            raise ValueError("Insufficient funds")
+        if card.account not in customer.get_accounts():
+            raise ValueError("This card does not belong to this customer")
 
-        account.withdraw(bill.amount)
+        self.card_payment(
+            card.card_id,
+            bill.amount,
+            f"Bill payment: {bill.recipient}"
+        )
+
         bill.mark_as_paid()
 
-        return self._create_transaction(
-            account,
-            -bill.amount,
-            f"Bill payment: {bill.recipient}",
-            TransactionType.BILL_PAYMENT,
-        )
+    def repay_credit_card(self, account_id, card_id, amount):
+        account = self._get_account(account_id)
+        card = self._get_card(card_id)
+
+        if card.account != account:
+            raise ValueError("Card does not belong to this account")
+
+        account._validate_amount(amount)
+
+        account.withdraw(amount)
+        card.repay_credit(amount)
+
+        return self._create_transaction(account,-amount,"Credit card repayment", TransactionType.WITHDRAWAL)
 
     def pay_all_bills(self, account_id, customer_id):
         account = self._get_account(account_id)
