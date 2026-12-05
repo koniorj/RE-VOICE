@@ -15,6 +15,7 @@ from .clients import asr as asr_client
 from .clients import tts as tts_client
 from .bank.demo import DEMO_CUSTOMER_ID, create_demo_bank, snapshot
 from .dialog.demo_dialog import DemoDialog
+from .dialog.responses import greeting
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
 log = logging.getLogger("revoice")
@@ -27,7 +28,7 @@ READ_ONLY = os.getenv("BANK_READ_ONLY", "").lower() in ("1", "true", "yes")
 
 bank = create_demo_bank()
 dialog = DemoDialog(bank, DEMO_CUSTOMER_ID, read_only=READ_ONLY)
-chat_history = []
+chat_history = [{"role": "assistant", "content": greeting()}]
 
 
 def current_state() -> dict:
@@ -58,7 +59,7 @@ def reset_state():
     global bank, dialog, chat_history
     bank = create_demo_bank()
     dialog = DemoDialog(bank, DEMO_CUSTOMER_ID, read_only=READ_ONLY)
-    chat_history = []
+    chat_history = [{"role": "assistant", "content": greeting()}]
     return {"status": "reset_ok", "state": current_state()}
 
 
@@ -78,6 +79,14 @@ def _speak(text: str, timings: dict, warnings: list):
         return None
     finally:
         timings["tts_ms"] = _ms(t0)
+
+
+@app.get("/api/greeting")
+async def get_greeting():
+    """Zwraca nagranie powitania do jednorazowego odtworzenia przy starcie panelu."""
+    timings, warnings = {}, []
+    text = chat_history[0]["content"] if chat_history else greeting()
+    return {"reply": text, "audio_base64": await asyncio.to_thread(_speak, text, timings, warnings), "warnings": warnings}
 
 
 def _finish(transcript: str, reply: str, intent: str, speak: bool, timings: dict, warnings: list, t0: float, model=None):

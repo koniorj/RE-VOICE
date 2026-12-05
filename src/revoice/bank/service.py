@@ -142,8 +142,34 @@ class BankService:
         account.withdraw(bill.amount)
         bill.mark_as_paid()
 
-        return self._create_transaction(account, -bill.amount, f"Bill payment: {bill.recipient}", TransactionType.BILL_PAYMENT)
+        return self._create_transaction(
+            account,
+            -bill.amount,
+            f"Bill payment: {bill.recipient}",
+            TransactionType.BILL_PAYMENT,
+        )
 
+    def pay_all_bills(self, account_id, customer_id):
+        account = self._get_account(account_id)
+        customer = self.customers.get(customer_id)
+        if customer is None:
+            raise ValueError("Customer not found")
+        if account not in customer.get_accounts():
+            raise ValueError("This account does not belong to this customer")
+
+        unpaid = [b for b in customer.get_bills() if not b.is_paid()]
+        if not unpaid:
+            raise ValueError("No unpaid bills")
+
+        total_amount = sum(b.amount for b in unpaid)
+        if not account.has_sufficient_funds(total_amount):
+            raise ValueError("Insufficient funds")
+
+        transactions = []
+        for bill in unpaid:
+            transactions.append(self.pay_bill(account_id, bill.bill_id))
+        return transactions
+    
     def get_customer_bills(self, customer_id):
         customer = self.customers.get(customer_id)
         if customer is None:
@@ -213,7 +239,6 @@ class BankingService:
             raise ValueError("Brak operacji oczekującej na potwierdzenie.")
         op = self.pending
         kind = op["intent"]
-        # Wyczyść oczekującą operację dopiero po poprawnym wykonaniu.
         if kind == "block_card":
             self.domain.block_card(op["card_id"])
             result = "Karta została zablokowana."
@@ -226,6 +251,9 @@ class BankingService:
         elif kind == "pay_bill":
             self.domain.pay_bill(self.account.account_id, op["bill_id"])
             result = f"Opłacono rachunek {op['bill']}. Nowe saldo wynosi {self.account.balance / 100:.2f} złotych."
+        elif kind == "pay_all_bills":
+            self.domain.pay_all_bills(self.account.account_id, self.customer.customer_id)
+            result = f"Opłacono wszystkie rachunki ({op['bills_label']}). Nowe saldo wynosi {self.account.balance / 100:.2f} złotych."
         else:
             raise ValueError(f"Nieobsługiwana operacja: {kind}")
         self.pending = None
