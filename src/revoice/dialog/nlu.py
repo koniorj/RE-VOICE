@@ -88,9 +88,16 @@ def build_messages(
     *,
     pending_summary: str | None = None,
     last_operation_summary: str | None = None,
+    history: list[tuple[str, str]] | None = None,
 ) -> list[dict]:
+    """history: ostatnie pary (wypowiedź klienta, odpowiedź asystenta), od najstarszej."""
+    past = ""
+    if history:
+        lines = [f'- klient: "{u}" / asystent: "{a[:200]}"' for u, a in history]
+        past = "Poprzednie wymiany (od najstarszej):\n" + "\n".join(lines) + "\n"
     state = (
-        "Stan rozmowy:\n"
+        past
+        + "Stan rozmowy:\n"
         f"- operacja oczekująca na potwierdzenie: {pending_summary or 'brak'}\n"
         f"- ostatnia operacja: {last_operation_summary or 'brak'}\n"
         f'Wypowiedź klienta: "{utterance}"'
