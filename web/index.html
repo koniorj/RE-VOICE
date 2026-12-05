@@ -274,14 +274,15 @@
 
           <div id="timesBox">
             <button class="times-toggle" onclick="toggle('timesBox')">
-              Czas odpowiedzi AI <b id="totalTime" style="font-weight: 600"></b>
+              Czasy odpowiedzi <b id="totalTime" style="font-weight: 600"></b>
               <svg class="chev" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>
             </button>
             <div class="times">
               <div class="tile"><b id="tAsr">—</b><span>ASR</span></div>
               <div class="tile"><b id="tLlm">—</b><span>LLM</span></div>
               <div class="tile"><b id="tTts">—</b><span>TTS</span></div>
-              <div class="tile sum"><b id="tSum">—</b><span>SUMA</span></div>
+              <div class="tile"><b id="tSum">—</b><span>Czas serwera</span></div>
+              <div class="tile sum"><b id="tFirstAudio">—</b><span>Do pierwszego dźwięku</span></div>
               <div class="model" id="tModel"></div>
             </div>
           </div>
@@ -301,7 +302,7 @@
 
       let stream = null, audioCtx = null, analyser = null, recorder = null, chunks = [],
         vadTimer = null, state = "idle", // idle | listening | busy | speaking
-        sendAfterStop = true, currentAudio = null, turnId = 0, typingEl = null;
+        sendAfterStop = true, currentAudio = null, lastSpeechAt = null, turnId = 0, typingEl = null;
 
       // ---- status w prawym górnym rogu czatu ----
       function setState(next) {
@@ -397,20 +398,21 @@
         await fetch("/api/reset", { method: "POST" });
         $("messages").innerHTML = '<div class="hint" id="hint">Kliknij mikrofon i zapytaj o saldo albo wpisz polecenie.</div>';
         $("totalTime").textContent = "";
-        for (const id of ["tAsr", "tLlm", "tTts", "tSum"]) $(id).textContent = "—";
+        for (const id of ["tAsr", "tLlm", "tTts", "tSum", "tFirstAudio"]) $(id).textContent = "—";
         $("tModel").textContent = "";
         refreshState();
       }
 
       // ---- czasy ----
       const sec = (ms) => (ms === undefined || ms === null ? "—" : (ms / 1000).toFixed(2).replace(".", ",") + " s");
-      function showTiming(data) {
+      function showTiming(data, firstAudioMs = null) {
         const t = data.timings || {};
         $("tAsr").textContent = sec(t.asr_ms);
         $("tLlm").textContent = t.llm_ms ? sec(t.llm_ms) : "—";
         $("tTts").textContent = sec(t.tts_ms);
         $("tSum").textContent = sec(data.latency_ms);
-        $("totalTime").textContent = "· " + sec(data.latency_ms);
+        $("tFirstAudio").textContent = sec(firstAudioMs);
+        $("totalTime").textContent = firstAudioMs === null ? "" : "· " + sec(firstAudioMs);
         $("tModel").textContent = data.model ? "Model LLM: " + data.model : "";
       }
 
@@ -510,14 +512,16 @@
         if (!sendAfterStop) { setState("idle"); return; }
         setState("busy");
         const myTurn = ++turnId;
+        const speechEnd = lastSpeechAt;
         showTyping();
         try {
           const wav = await blobToWav16k(new Blob(chunks, { type: recorder.mimeType }));
           const form = new FormData();
           form.append("file", wav, "recording.wav");
           const res = await fetch("/api/turn-audio", { method: "POST", body: form });
+          const data = await res.json();
           if (myTurn !== turnId) return; // w międzyczasie reset lub przerwanie
-          await handleTurn(await res.json(), true);
+          await handleTurn(data, true, speechEnd);
         } catch (err) {
           hideTyping();
           setState("idle");
@@ -525,7 +529,8 @@
         }
       }
 
-      async function handleTurn(data, continueListening) {
+      async function handleTurn(data, continueListening, speechEnd = null) {
+        const myTurn = turnId;
         hideTyping();
         if (data.transcript) addMsg("user", data.transcript);
         addMsg("bot", data.reply);
@@ -533,7 +538,11 @@
         if (data.warnings && data.warnings.length) console.warn("Ostrzeżenia:", data.warnings);
         refreshState();
         setState("speaking");
-        await playReply(data.audio_base64);
+        await playReply(data.audio_base64, () => {
+          if (speechEnd !== null && myTurn === turnId) {
+            showTiming(data, Math.round(performance.now() - speechEnd));
+          }
+        });
         if (state !== "speaking") return; // przerwano w trakcie
         setState("idle");
         if (continueListening && $("autoListen").checked) startListening();
@@ -544,6 +553,7 @@
           if (!b64) return resolve();
           const audio = new Audio("data:audio/wav;base64," + b64);
           currentAudio = audio;
+          audio.addEventListener("playing", onPlaying, { once: true });
           audio.onended = audio.onerror = () => { currentAudio = null; resolve(); };
           audio.play().catch(() => resolve());
         });
