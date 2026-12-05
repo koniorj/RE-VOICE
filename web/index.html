@@ -1,0 +1,128 @@
+<!doctype html>
+<html lang="pl">
+  <head>
+    <meta charset="UTF-8" />
+    <title>RE:VOICE — Prototyp</title>
+    <style>
+      body {
+        font-family: sans-serif;
+        max-width: 800px;
+        margin: 2rem auto;
+        background: #121212;
+        color: #eee;
+      }
+      .box {
+        background: #1e1e1e;
+        padding: 1rem;
+        border-radius: 8px;
+        margin-bottom: 1rem;
+      }
+      button {
+        padding: 10px 16px;
+        font-size: 1rem;
+        cursor: pointer;
+        margin-right: 8px;
+      }
+      pre {
+        background: #000;
+        padding: 10px;
+        overflow-x: auto;
+        color: #0f0;
+      }
+    </style>
+  </head>
+  <body>
+    <h2>RE:VOICE — Panel Testowy</h2>
+
+    <div class="box">
+      <button id="recBtn">🎙️ Nagraj / Zatrzymaj</button>
+      <button onclick="resetDemo()">🔄 Resetuj stan banku</button>
+      <p id="status">Status: gotowy</p>
+    </div>
+
+    <div class="box">
+      <h3>Test tekstowy (bez mikrofonu):</h3>
+      <input
+        id="txtInput"
+        type="text"
+        placeholder="Wpisz polecenie..."
+        style="width: 70%; padding: 8px"
+      />
+      <button onclick="sendText()">Wyślij</button>
+    </div>
+
+    <div class="box">
+      <h3>Stan systemu bankowego (na żywo):</h3>
+      <pre id="stateView">Ładowanie...</pre>
+    </div>
+
+    <script>
+      let mediaRecorder,
+        chunks = [],
+        isRecording = false;
+
+      async function refreshState() {
+        const res = await fetch("/api/state");
+        const data = await res.json();
+        document.getElementById("stateView").textContent = JSON.stringify(
+          data.state,
+          null,
+          2,
+        );
+      }
+
+      async function resetDemo() {
+        await fetch("/api/reset", { method: "POST" });
+        refreshState();
+      }
+
+      async function sendText() {
+        const text = document.getElementById("txtInput").value;
+        const res = await fetch("/api/turn-text", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ text }),
+        });
+        const data = await res.json();
+        document.getElementById("status").textContent =
+          `Asystent (${data.latency_ms} ms): ${data.reply}`;
+        refreshState();
+      }
+
+      document.getElementById("recBtn").onclick = async () => {
+        if (!isRecording) {
+          const stream = await navigator.mediaDevices.getUserMedia({
+            audio: true,
+          });
+          mediaRecorder = new MediaRecorder(stream);
+          chunks = [];
+          mediaRecorder.ondataavailable = (e) => chunks.push(e.data);
+          mediaRecorder.onstop = async () => {
+            const blob = new Blob(chunks, { type: "audio/webm" });
+            const form = new FormData();
+            form.append("file", blob, "recording.webm");
+            document.getElementById("status").textContent =
+              "Wysyłanie audio...";
+            const res = await fetch("/api/turn-audio", {
+              method: "POST",
+              body: form,
+            });
+            const data = await res.json();
+            document.getElementById("status").textContent =
+              `Wynik (${data.latency_ms} ms): ${data.reply}`;
+            refreshState();
+          };
+          mediaRecorder.start();
+          isRecording = true;
+          document.getElementById("status").textContent =
+            "🔴 Nagrywanie... kliknij ponownie aby wysłać";
+        } else {
+          mediaRecorder.stop();
+          isRecording = false;
+        }
+      };
+
+      refreshState();
+    </script>
+  </body>
+</html>

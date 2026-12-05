@@ -6,3 +6,10 @@ KRYTYCZNE PUNKTY:
 - Prompty przystosowane do TTS: LLM-y domyślnie generują długie wypowiedzi z wypunktowaniami i symbolami (np. 1500 PLN, **Karta zablokowana**). W prompcie systemowym wyraźnie nakażcie modelowi: „Odpowiadaj krótko, maksymalnie 1-2 zdaniami, w naturalnym języku mówionym, bez używania znaków specjalnych, gwiazdek i list”.
 - Limity współdzielonego API: Ponieważ wszystkie zespoły korzystają z tej samej infrastruktury, zaimplementujcie obsługę błędów HTTP (np. 429 Too Many Requests lub timeouty) z prostym mechanizmem ponawiania (retry) lub eleganckim komunikatem głosowym („Przepraszam, system bankowy chwilowo nie odpowiada, spróbuj za moment”).
 - UWAGA, ANTISPOOF: Wykorzystanie ANTISPOOF i nagrań MInDS-14: Wykorzystajcie 14 dostarczonych próbek WAV do przetestowania skuteczności ASR i klasyfikacji intencji na samym początku. Sprawdźcie też, jak działa REENGINEER_API_ANTISPOOF_FINAL.md – wplecenie go jako warstwy weryfikacji bezpieczeństwa (np. odrzucenie próby przelewu, jeśli wykryto syntetyczny głos) będzie świetnym wyróżnikiem podczas prezentacji.
+
+API:
+`GET /api/health – sprawdzenie, czy serwer żyje.`
+
+`GET /api/state i POST /api/reset – podgląd stanu banku i szybki reset do stanu początkowego (niezbędny do testów i demo).`
+
+`POST /api/turn – główny endpoint przyjmujący nagranie z mikrofonu i zwracający odpowiedź (na razie na mockach, gotowy do wpięcia ASR, LLM i TTS).`
