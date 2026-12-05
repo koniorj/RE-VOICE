@@ -8,8 +8,14 @@ KRYTYCZNE PUNKTY:
 - UWAGA, ANTISPOOF: Wykorzystanie ANTISPOOF i nagrań MInDS-14: Wykorzystajcie 14 dostarczonych próbek WAV do przetestowania skuteczności ASR i klasyfikacji intencji na samym początku. Sprawdźcie też, jak działa REENGINEER_API_ANTISPOOF_FINAL.md – wplecenie go jako warstwy weryfikacji bezpieczeństwa (np. odrzucenie próby przelewu, jeśli wykryto syntetyczny głos) będzie świetnym wyróżnikiem podczas prezentacji.
 
 API:
-`GET /api/health – sprawdzenie, czy serwer żyje.`
+`GET /api/health: Prosty punkt kontrolny zwracający {"status": "ok"}, pozwalający błyskawicznie sprawdzić, czy serwer działa.`
 
-`GET /api/state i POST /api/reset – podgląd stanu banku i szybki reset do stanu początkowego (niezbędny do testów i demo).`
+`GET /api/state: Zwraca do przeglądarki aktualny stan konta oraz historię czatu w formacie JSON, aby interfejs mógł je wyświetlić na żywo.`
 
-`POST /api/turn – główny endpoint przyjmujący nagranie z mikrofonu i zwracający odpowiedź (na razie na mockach, gotowy do wpięcia ASR, LLM i TTS).`
+`POST /api/reset: Przywraca bank_state do stanu początkowego i czyści historię rozmowy (przydatne podczas wielokrotnego testowania tych samych scenariuszy).`
+
+`POST /api/turn-text: Przyjmuje wpisany tekst z formularza, dopisuje go do historii i zwraca na sztywno zaprogramowaną odpowiedź (mock) wraz z aktualnym saldem oraz czasem wykonania (latency_ms).`
+
+`POST /api/turn-audio: Przyjmuje plik dźwiękowy wysłany z mikrofonu w przeglądarce (UploadFile), odczytuje jego rozmiar w bajtach i na razie zwraca testowy komunikat potwierdzający odbiór (w miejsca komentarzy # TODO podepniecie później ASR, LLM i TTS).`
+
+`Serwowanie strony głównej (GET / i /static): Udostępnia plik web/index.html bezpośrednio pod adresem głównym serwera ([http://127.0.0.1:8080/](http://127.0.0.1:8080/)).`

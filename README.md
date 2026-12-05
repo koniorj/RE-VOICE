@@ -1,4 +1,6 @@
-![STURKTURA](images/image.png)
+![STURKTURA](data/images/image.png)
+
+![PODLACZANIE_AGENTA](data/images/image1.png)
 
 ZALEZNOSCI:
 pip install fastapi uvicorn python-multipart requests openai pydantic-settings
