@@ -134,16 +134,25 @@ class Account:
 
 class Card:
 
-    def __init__(self, card_id, card_type, last_four_digits, account, limits=None, credit_limit=0):
+    def __init__(self, card_id, last_four_digits, account, limits=None, *, card_type=None, credit_limit=0):
         self.card_id = card_id
-        self.card_type = card_type
+        raw_type = card_type or str(card_id).split("-")[0]
+        if isinstance(raw_type, CardType):
+            self.card_type = raw_type
+        else:
+            normalized = str(raw_type).lower()
+            self.card_type = CardType.DEBET if normalized in {"debit", "debet", "debetowa"} else (
+                CardType.CREDIT if normalized in {"credit", "kredyt", "kredytowa"} else None
+            )
+        if self.card_type is None:
+            raise ValueError("card_type must identify a debit or credit card")
         self.last_four_digits = last_four_digits
         self.account = account
         self.status = CardStatus.ACTIVE
         self.limits = {**DEFAULT_LIMITS, **(limits or {})}
         self.credit_limit = credit_limit
         self.credit_used = 0
-        if card_type == CardType.DEBET and credit_limit != 0:
+        if self.card_type == CardType.DEBET and credit_limit != 0:
             raise ValueError("Debit card cannot have a credit limit")
 
     def is_blocked(self):

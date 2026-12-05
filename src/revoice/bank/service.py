@@ -151,6 +151,22 @@ class BankService:
 
         return transaction
 
+    def pay_bill(self, account_id, bill_id):
+        account = self._get_account(account_id)
+        bill = self.bills.get(bill_id)
+        if bill is None:
+            raise ValueError("Bill not found")
+        if bill.is_paid():
+            raise ValueError("Bill already paid")
+        customer = self.customers.get(bill.customer_id)
+        if customer is None or account not in customer.get_accounts():
+            raise ValueError("This account does not belong to this customer")
+        if not account.has_sufficient_funds(bill.amount):
+            raise ValueError("Insufficient funds")
+        account.withdraw(bill.amount)
+        bill.mark_as_paid()
+        return self._create_transaction(account, -bill.amount, f"Bill payment: {bill.recipient}", TransactionType.BILL_PAYMENT)
+
     def pay_bill_with_card(self, card_id, bill_id):
         card = self._get_card(card_id)
         bill = self.bills.get(bill_id)
@@ -172,13 +188,14 @@ class BankService:
         if card.account not in customer.get_accounts():
             raise ValueError("This card does not belong to this customer")
 
-        self.card_payment(
+        transaction = self.card_payment(
             card.card_id,
             bill.amount,
             f"Bill payment: {bill.recipient}"
         )
 
         bill.mark_as_paid()
+        return transaction
 
     def repay_credit_card(self, account_id, card_id, amount):
         account = self._get_account(account_id)
@@ -237,8 +254,8 @@ class BankingService:
         self.account = Account("account-1", balance=450_050, currency="PLN")
         self.domain.add_customer(self.customer)
         self.domain.add_account(self.customer.customer_id, self.account)
-        self.debit = Card("card-debit", "4321", self.account)
-        self.credit = Card("card-credit", "8765", self.account)
+        self.debit = Card("card-debit", "4321", self.account, card_type="debit")
+        self.credit = Card("card-credit", "8765", self.account, card_type="credit")
         self.domain.add_card(self.debit)
         self.domain.add_card(self.credit)
         self.domain.add_bill(Bill("bill-energy", self.customer.customer_id, "prądu", 18_740, "2026-12-20"))

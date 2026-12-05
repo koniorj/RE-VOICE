@@ -66,7 +66,7 @@ class DialogResult:
 
 
 def _card_kind(card) -> str:
-    return card.card_id.split("-")[0]
+    return "debit" if card.card_type.value == "DEBET" else "credit"
 
 
 def _card_phrases(card, lang: str = "pl") -> dict:
@@ -100,6 +100,16 @@ def _match_card(text: str, cards: list):
                 or (kind == "debit" and "debit" in t) or (kind == "credit" and "credit" in t):
             hits.append(card)
     return hits[0] if len(hits) == 1 else None
+
+
+def _card_kind_filter(text: str) -> str | None:
+    folded = unicodedata.normalize("NFD", (text or "").lower())
+    folded = "".join(c for c in folded if unicodedata.category(c) != "Mn")
+    if re.search(r"\b(kredytow\w*|credit)\b", folded):
+        return "credit"
+    if re.search(r"\b(debetow\w*|debit)\b", folded):
+        return "debit"
+    return None
 
 
 def _match_bill(text: str, bills: list):
@@ -148,6 +158,7 @@ class DemoDialog:
         self.awaiting: str | None = None  # intencja, dla której dopytaliśmy o kartę, rachunek lub limit
         self.draft: dict = {}  # częściowo zebrana zmiana limitu: card_id, limit_type, amount (grosze)
         self.last_reply: str | None = None
+        self.last_listed_bills: list[str] = []
         self.lang = "pl"  # język bieżącej rozmowy; odpowiadamy w języku ostatniej wypowiedzi
         self.user_name: str | None = None  # imię podane przez rozmówcę; nie utożsamiamy go z właścicielem konta
         self.history: deque[tuple[str, str]] = deque(maxlen=HISTORY_TURNS)
@@ -252,6 +263,11 @@ class DemoDialog:
 
         folded = re.sub(r"[^a-ząćęłńóśźż ]", " ", text.lower())
         folded = " ".join(folded.split())
+
+        # Krótkie dopytanie „jakie?” po informacji o liczbie rachunków
+        # powinno pokazać tę samą, aktualną listę zamiast trafiać do NLU.
+        if self.last_listed_bills and re.fullmatch(r"(?:a\s+)?(?:jakie|ktore|które|jakich)\s*", folded):
+            return self._format_unpaid_bills()
         if re.search(r"\b(jak mam na imi[eę]|jak si[eę] nazywam|what is my name|what's my name|whats my name)\b", folded):
             owner = f"{self.customer.first_name} {self.customer.last_name}"
             if L == "en":
@@ -297,6 +313,23 @@ class DemoDialog:
                 return DialogResult(self._confirm(), "confirm")
             if 0 < len(words) <= 4 and words[0] in _NO:
                 return DialogResult(self._deny(), "deny")
+
+        # Jednoznaczne pytania o dane konta nie powinny zależeć od klasyfikacji LLM.
+        folded_plain = self._fold_text(text)
+        if re.search(r"\b(karty|kart|card|cards)\b", folded_plain) and re.search(r"\b(jakie|jakich|jakie mam|status|pokaz|wymien|kredytow|debetow|credit|debit)\b", folded_plain):
+            intent = "get_card_status"
+            if re.search(r"\b(kredytow\w*|credit)\b", folded_plain):
+                slot = {"card": "credit"}
+            elif re.search(r"\b(debetow\w*|debit)\b", folded_plain):
+                slot = {"card": "debit"}
+            else:
+                slot = {}
+            reply = self._handle(Nlu(intent, slots=slot), text)
+            return DialogResult(reply, intent)
+        if re.search(r"\b(saldo|ile mam (?:pieniedzy|na koncie)|stan konta)\b", folded_plain):
+            return DialogResult(self._handle(Nlu("get_balance"), text), "get_balance")
+        if re.search(r"\b(rachunki|rachunkow|rachunkow|oplacone rachunki|nieoplacone rachunki)\b", folded_plain):
+            return DialogResult(self._handle(Nlu("get_bills"), text), "get_bills")
 
         # 3. Rozumienie wypowiedzi przez LLM (główny model, w razie błędu zapasowy).
         t0 = time.perf_counter()
@@ -379,8 +412,12 @@ class DemoDialog:
         if intent == "get_card_status":
             if not cards:
                 return msg(L, "no_cards")
-            card = _match_card(f"{nlu.slots.get('card', '')} {text}", cards)
-            chosen = [card] if card else cards
+            query = f"{nlu.slots.get('card', '')} {text}"
+            card = _match_card(query, cards)
+            kind = _card_kind_filter(query)
+            chosen = [card] if card else [c for c in cards if kind is None or _card_kind(c) == kind]
+            if not chosen:
+                return msg(L, "no_cards")
             return " ".join(
                 msg(L, "card_status", card=_card_phrases(c, L)["cap"],
                     status=msg(L, "status_blocked" if c.is_blocked() else "status_active"))
@@ -388,16 +425,7 @@ class DemoDialog:
             )
 
         if intent == "get_bills":
-            bills = self._unpaid_bills()
-            if not bills:
-                return msg(L, "no_unpaid")
-            n = len(bills)
-            head = msg(L, "bills_head_one") if n == 1 else (
-                msg(L, "bills_head_few", n=n) if (L == "pl" and 2 <= n % 10 <= 4 and not 12 <= n % 100 <= 14)
-                else msg(L, "bills_head_many", n=n))
-            lines = [msg(L, "bill_line", recipient=b.recipient, amount=grosze_to_words(b.amount, L),
-                         due=_when(b.due_date, L)) for b in bills]
-            return head + " " + " ".join(lines)
+            return self._format_unpaid_bills()
 
         if intent == "get_limit":
             if not cards:
@@ -571,6 +599,20 @@ class DemoDialog:
 
     def _unpaid_bills(self) -> list:
         return [b for b in self.customer.get_bills() if not b.is_paid()]
+
+    def _format_unpaid_bills(self) -> str:
+        L = self.lang
+        bills = self._unpaid_bills()
+        self.last_listed_bills = [b.recipient for b in bills]
+        if not bills:
+            return msg(L, "no_unpaid")
+        n = len(bills)
+        head = msg(L, "bills_head_one") if n == 1 else (
+            msg(L, "bills_head_few", n=n) if (L == "pl" and 2 <= n % 10 <= 4 and not 12 <= n % 100 <= 14)
+            else msg(L, "bills_head_many", n=n))
+        lines = [msg(L, "bill_line", recipient=b.recipient, amount=grosze_to_words(b.amount, L),
+                     due=_when(b.due_date, L)) for b in bills]
+        return head + " " + " ".join(lines)
 
     def _propose_card(self, intent: str, card) -> str:
         L = self.lang
