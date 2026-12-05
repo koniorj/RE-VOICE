@@ -197,6 +197,24 @@ class BankService:
         bill.mark_as_paid()
         return transaction
 
+    def pay_all_bills_with_card(self, card_id, customer_id):
+        card = self._get_card(card_id)
+        if not card.is_active():
+            raise ValueError("Card is not active")
+        customer = self.customers.get(customer_id)
+        if customer is None or card.account not in customer.get_accounts():
+            raise ValueError("This card does not belong to this customer")
+        bills = [bill for bill in customer.get_bills() if not bill.is_paid()]
+        total = sum(bill.amount for bill in bills)
+        if total > card.get_limit(LimitType.CARD):
+            raise ValueError("Daily limit exceeded")
+        if card.card_type == CardType.DEBET and not card.account.has_sufficient_funds(total):
+            raise ValueError("Insufficient funds")
+        if card.card_type == CardType.CREDIT and not card.has_sufficient_credit(total):
+            raise ValueError("Credit limit exceeded")
+        for bill in bills:
+            self.pay_bill_with_card(card_id, bill.bill_id)
+
     def repay_credit_card(self, account_id, card_id, amount):
         account = self._get_account(account_id)
         card = self._get_card(card_id)

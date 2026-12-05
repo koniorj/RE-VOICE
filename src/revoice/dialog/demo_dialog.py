@@ -45,6 +45,7 @@ _AWAITING_SUMMARY = {
     "block_card": "podanie karty do zablokowania",
     "unblock_card": "podanie karty do odblokowania",
     "pay_bill": "wskazanie rachunku do opłacenia",
+    "pay_bill_card": "wskazanie karty do opłacenia rachunku",
     "get_limit": "wskazanie karty, której limity podać",
     "set_limit": "uzupełnienie zmiany limitu (karta, rodzaj limitu lub nowa kwota w złotych)",
 }
@@ -301,7 +302,16 @@ class DemoDialog:
             elif pending == "pay_bill":
                 bill = _match_bill(text, self._unpaid_bills())
                 if bill:
-                    return DialogResult(self._propose_bill(bill), pending)
+                    return DialogResult(self._ask_bill_card(bill), pending)
+            elif pending == "pay_bill_card":
+                card = _match_card(text, self.customer.get_cards())
+                if card and self.draft.get("bill_id"):
+                    bill_id = self.draft.pop("bill_id")
+                    if bill_id == "ALL":
+                        return DialogResult(self._propose_all_bills(self._unpaid_bills(), card), "pay_bill")
+                    bill = self.bank.bills.get(bill_id)
+                    if bill and not bill.is_paid():
+                        return DialogResult(self._propose_bill(bill, card), "pay_bill")
             elif pending == "get_limit":
                 card = _match_card(text, self.customer.get_cards())
                 if card:
@@ -482,14 +492,15 @@ class DemoDialog:
             if not bills:
                 return msg(L, "no_unpaid")
             if str(nlu.slots.get("bill", "")).upper() == "ALL" and len(bills) > 1:
-                return self._propose_all_bills(bills)
+                return self._ask_bill_card(bills)
             bill = _match_bill(f"{nlu.slots.get('bill', '')} {text}", bills) or (bills[0] if len(bills) == 1 else None)
             if bill is None:
                 self.awaiting = "pay_bill"
                 options = msg(L, "or").join(
                     msg(L, "bill_option", recipient=b.recipient, amount=grosze_to_words(b.amount, L)) for b in bills)
                 return msg(L, "which_bill", options=options)
-            return self._propose_bill(bill)
+            card = _match_card(text, cards)
+            return self._propose_bill(bill, card) if card else self._ask_bill_card(bill)
 
         if intent == "transfer":
             return msg(L, "no_transfer")
@@ -642,34 +653,49 @@ class DemoDialog:
                              msg(L, "ask_unblock", card=p["acc"]), msg(L, "done_unblock", card=p["cap"]))
         return self.ops.pending.ask
 
-    def _propose_bill(self, bill) -> str:
+    def _ask_bill_card(self, bill_or_bills) -> str:
+        bills = bill_or_bills if isinstance(bill_or_bills, list) else [bill_or_bills]
+        self.awaiting = "pay_bill_card"
+        self.draft["bill_id"] = "ALL" if isinstance(bill_or_bills, list) else bill_or_bills.bill_id
+        options = msg(self.lang, "or").join(_card_phrases(c, self.lang)["short"] for c in self.customer.get_cards())
+        return msg(self.lang, "which_payment_card", recipient=("wszystkie rachunki" if len(bills) > 1 else bills[0].recipient), options=options)
+
+    def _propose_bill(self, bill, card) -> str:
         L = self.lang
         account = self.ops.account
         if account is None:
             return msg(L, "no_account_pay")
-        if not account.has_sufficient_funds(bill.amount):
+        if not card.is_active():
+            return msg(L, "expired_block") if not card.is_blocked() else msg(L, "already_blocked")
+        if card.card_type.value == "DEBET" and not account.has_sufficient_funds(bill.amount):
             return msg(L, "no_funds_bill")
+        if card.card_type.value == "CREDIT" and not card.has_sufficient_credit(bill.amount):
+            return msg(L, "no_credit_bill")
         amount = grosze_to_words(bill.amount, L)
         self.ops.propose(
             "pay_bill", bill.bill_id, f"opłacenie rachunku {bill.recipient}",
-            msg(L, "ask_pay", recipient=bill.recipient, amount=amount),
+            msg(L, "ask_pay_by_card", recipient=bill.recipient, amount=amount, card=_card_phrases(card, L)["gen"]),
             msg(L, "done_pay", recipient=bill.recipient, amount=amount),
+            payload={"card_id": card.card_id},
         )
         return self.ops.pending.ask
 
-    def _propose_all_bills(self, bills) -> str:
+    def _propose_all_bills(self, bills, card) -> str:
         L = self.lang
         account = self.ops.account
         if account is None:
             return msg(L, "no_account_pay")
         total = sum(b.amount for b in bills)
-        if not account.has_sufficient_funds(total):
+        if card.card_type.value == "DEBET" and not account.has_sufficient_funds(total):
             return msg(L, "no_funds_bills")
+        if card.card_type.value == "CREDIT" and not card.has_sufficient_credit(total):
+            return msg(L, "no_credit_bill")
         amount = grosze_to_words(total, L)
         self.ops.propose(
             "pay_all_bills", "ALL", "opłacenie wszystkich nieopłaconych rachunków",
-            msg(L, "ask_pay_all", count=len(bills), amount=amount),
+            msg(L, "ask_pay_all_by_card", count=len(bills), amount=amount, card=_card_phrases(card, L)["gen"]),
             msg(L, "done_pay_all", amount=amount),
+            payload={"card_id": card.card_id},
         )
         return self.ops.pending.ask
 
