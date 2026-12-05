@@ -87,6 +87,7 @@ Interaktywna dokumentacja Swagger jest dostępna po uruchomieniu aplikacji pod a
 | `GET /api/health`                  | —                                                                                     | `{"status":"ok"}` potwierdza dostępność backendu.                                       |
 | `GET /api/state`                   | —                                                                                     | `state` z kontem, kartami i rachunkami oraz `history` i `log` bieżącego demo.           |
 | `POST /api/reset`                  | —                                                                                     | Reset stanu demo i historii na serwerze. Zwraca `status: "reset_ok"` i stan początkowy. |
+| `POST /api/pin`                    | JSON z czterocyfrowym polem tekstowym `pin` lub `{"cancel":true}`. | Zatwierdza lub anuluje oczekującą operację. Zwraca m.in. `pin_ok` i aktualny stan. |
 | `POST /api/turn-text`              | JSON, np. `{"text":"saldo","speak":false}`. Pole `speak` domyślnie ma wartość `true`. | Odpowiedź asystenta dla tury tekstowej.                                                 |
 | `POST /api/turn-audio`             | `multipart/form-data`, plik w polu `file`, np. WAV z `data/audio/`.                   | Transkrypcja i odpowiedź asystenta dla tury głosowej.                                   |
 | `GET /api/greeting`                | —                                                                                     | Tekst powitania, audio w base64 i ewentualne ostrzeżenia.                               |
@@ -96,11 +97,20 @@ Obie trasy `turn-*` zwracają `transcript`, `reply`, `intent`, `topic` (temat dl
 
 `latency_ms` to całkowity czas przetwarzania tury na serwerze, wraz z przygotowaniem pierwszego fragmentu audio, gdy włączono TTS. `timings` zawiera czasy etapów `asr_ms`, `llm_ms` i `tts_ms`, gdy są dostępne. W panelu **Do pierwszego dźwięku** mierzy osobno czas od ostatniej aktywności głosowej wykrytej przez przeglądarkę do rozpoczęcia odtwarzania.
 
-## Przykładowe wyniki
+## Wyniki dla 14 podanych audio
 
-Po resecie demo prośba „Podaj saldo” powinna zwrócić **4 500,50 zł**. Prośba „Zablokuj kartę debetową” powinna rozpocząć potwierdzanie operacji. Po „Nie, anuluj” karta powinna nadal być aktywna.
+Poprawnie rozpoznano **14/14 intencji**. Dla **14/14 nagrań** był dostępny pierwszy fragment odpowiedzi głosowej. Pomiary pochodzą z [raportu CSV](tests/wyniki_RE_VOICE_20261205_161151.csv), który jest w repozytorium.
 
-Zapisany raport z jednego przebiegu klasyfikacji zawiera **14/14** zgodnych par `intent` i `topic`. To wynik pojedynczego uruchomienia, nie gwarancja skuteczności dla innych nagrań. Wybrane wyniki znajdują się w [raporcie CSV](tests/wyniki_RE_VOICE_20261205_161151.csv).
+| Czas na serwerze dla 14 nagrań | Średnia | Mediana | Min–maks. |
+| --- | ---: | ---: | ---: |
+| **Cała tura** | **3,98 s** | **3,79 s** | **1,32–8,48 s** |
+| Rozpoznawanie mowy (ASR) | 1,34 s | 1,09 s | 0,78–3,34 s |
+| Klasyfikacja przez model (LLM) | 0,57 s | 0,62 s | 0–0,78 s |
+| Przygotowanie pierwszego fragmentu głosu (TTS) | 2,06 s | 2,08 s | 0,001–7,37 s |
+
+TTS miał największy średni udział w czasie tury. Czas od końca wypowiedzi do rozpoczęcia odtwarzania mierzy osobno przeglądarka.
+
+Przykłady z tego samego przebiegu:
 
 | Nagranie          | Intencja           | Temat FAQ     | Czas serwera |
 | ----------------- | ------------------ | ------------- | -----------: |
