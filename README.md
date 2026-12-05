@@ -1,0 +1,1 @@
+![STURKTURA](image.png)
