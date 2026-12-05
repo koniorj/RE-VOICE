@@ -129,6 +129,16 @@
         $("chat").scrollTop = $("chat").scrollHeight;
       }
 
+      async function apiFetch(path, options) {
+        try {
+          return await fetch(path, options);
+        } catch (_err) {
+          throw new Error(
+            `Nie można połączyć się z backendem pod adresem ${location.origin}. Uruchom serwer RE:VOICE i otwórz panel pod http://127.0.0.1:8000.`,
+          );
+        }
+      }
+
       async function responseJson(res) {
         const body = await res.text();
         let data;
@@ -146,7 +156,7 @@
       }
 
       async function refreshState() {
-        const res = await fetch("/api/state");
+        const res = await apiFetch("/api/state");
         const data = await responseJson(res);
         $("stateView").textContent = JSON.stringify(data.state, null, 2);
         $("chat").innerHTML = "";
@@ -157,7 +167,7 @@
 
       async function resetDemo() {
         stopEverything();
-        await responseJson(await fetch("/api/reset", { method: "POST" }));
+        await responseJson(await apiFetch("/api/reset", { method: "POST" }));
         $("chat").innerHTML = "";
         $("timing").textContent = "";
         await refreshState();
@@ -301,7 +311,7 @@
           );
           const form = new FormData();
           form.append("file", wav, "recording.wav");
-          const res = await fetch("/api/turn-audio", {
+          const res = await apiFetch("/api/turn-audio", {
             method: "POST",
             body: form,
           });
@@ -360,7 +370,7 @@
       async function playInitialGreeting() {
         const button = $("greetingBtn");
         try {
-          const res = await fetch("/api/greeting");
+          const res = await apiFetch("/api/greeting");
           const data = await responseJson(res);
           if (!data.audio_base64) {
             button.hidden = false;
@@ -381,10 +391,14 @@
       }
 
       $("greetingBtn").onclick = async () => {
-        const res = await fetch("/api/greeting");
-        const data = await responseJson(res);
-        if (data.audio_base64) await playReply(data.audio_base64);
-        $("greetingBtn").hidden = true;
+        try {
+          const res = await apiFetch("/api/greeting");
+          const data = await responseJson(res);
+          if (data.audio_base64) await playReply(data.audio_base64);
+          $("greetingBtn").hidden = true;
+        } catch (err) {
+          setStatus("Błąd: " + err.message);
+        }
       };
 
       function stopEverything() {
@@ -410,7 +424,7 @@
         state = "busy";
         setStatus("⏳ Myślę...");
         try {
-          const res = await fetch("/api/turn-text", {
+          const res = await apiFetch("/api/turn-text", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({ text }),
@@ -436,7 +450,7 @@
         }
       };
 
-      refreshState();
+      refreshState().catch((err) => setStatus("Błąd: " + err.message));
       playInitialGreeting();
     </script>
   </body>

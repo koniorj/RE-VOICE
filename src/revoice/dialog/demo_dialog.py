@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import re
 import time
+import unicodedata
 from collections import deque
 from dataclasses import dataclass
 
@@ -131,11 +132,75 @@ class DemoDialog:
         # Zapamiętuj wyłącznie jawne przedstawienie się. Sam właściciel konta
         # pozostaje osobną informacją pobieraną z danych bankowych.
         name_pattern = r"([^\W\d_]+(?:-[^\W\d_]+)?)"
-        match = re.search(r"(?i:\bmam\s+na\s+imi[eę]|\bnazywam\s+si[eę])\s+" + name_pattern, text)
-        if not match:
-            match = re.search(r"\bjestem\s+([A-ZĄĆĘŁŃÓŚŹŻ][^\W\d_]+(?:-[A-ZĄĆĘŁŃÓŚŹŻ][^\W\d_]+)?)\b", text)
+        patterns = (
+            r"\b(?:mam\s+na\s+imi[eę]|nazywam\s+si[eę]|jestem)\s+" + name_pattern + r"\b",
+            r"\b" + name_pattern + r"\s+jestem\b",
+        )
+        match = next(
+            (m for pattern in patterns if (m := re.search(pattern, text, re.IGNORECASE))),
+            None,
+        )
         if match:
-            self.user_name = match.group(1).strip().capitalize()
+            candidate = match.group(1).strip()
+            if self._looks_like_question(candidate):
+                return
+            if candidate.lower() not in {
+                "zadowolona", "zadowolony", "gotowa", "gotowy", "pewna", "pewny",
+                "kobietą", "mężczyzną", "klientem", "klientką", "tutaj", "zmarznięta",
+            }:
+                self.user_name = candidate.capitalize()
+
+    @staticmethod
+    def _fold_text(text: str) -> str:
+        normalized = unicodedata.normalize("NFD", (text or "").lower())
+        return "".join(c for c in normalized if unicodedata.category(c) != "Mn")
+
+    @classmethod
+    def _looks_like_question(cls, text: str) -> bool:
+        folded = cls._fold_text(text).strip()
+        return "?" in text or bool(
+            re.match(
+                r"^(?:a\s+)?(?:ile|jak|co|kto|komu|czemu|dlaczego|czy|gdzie|kiedy|jaki|jaka|jakie|ktory|ktora|ktore|o\s+co)\b",
+                folded,
+            )
+        )
+
+    def _recall_from_history(self, text: str) -> str | None:
+        """Odtwórz wcześniejszą wypowiedź klienta zamiast prosić LLM o zgadywanie."""
+        folded = self._fold_text(text)
+        asks_what_user_asked = bool(
+            re.search(r"\b(o\s+co|jakie\s+pytanie|co\s+zapytalam|co\s+zapytalem|czego\s+zapytalam|czego\s+zapytalem)\b", folded)
+        )
+        asks_what_user_said = bool(
+            re.search(r"\b(co\s+powiedzialam|co\s+powiedzialem|jaka\s+byla\s+moja\s+poprzednia\s+wypowiedz)\b", folded)
+        )
+        if not (asks_what_user_asked or asks_what_user_said):
+            return None
+
+        number_words = {
+            "jeden": 1, "jedna": 1, "jedno": 1, "dwa": 2, "dwie": 2,
+            "trzy": 3, "cztery": 4, "piec": 5, "szesc": 6, "siedem": 7,
+            "osiem": 8, "dziewiec": 9, "dziesiec": 10,
+        }
+        count_match = re.search(
+            r"\b(\d+|jeden|jedna|jedno|dwa|dwie|trzy|cztery|piec|szesc|siedem|osiem|dziewiec|dziesiec)\s+(?:pytan\w*|wypowiedzi\w*)\s+temu\b",
+            folded,
+        )
+        count = 1
+        if count_match:
+            raw_count = count_match.group(1)
+            count = int(raw_count) if raw_count.isdigit() else number_words[raw_count]
+
+        prior_user_messages = [user_text for user_text, _ in reversed(self.history)]
+        if asks_what_user_asked:
+            prior_user_messages = [message for message in prior_user_messages if self._looks_like_question(message)]
+        if count > len(prior_user_messages):
+            return "Nie widzę tej wypowiedzi w dostępnej historii rozmowy."
+
+        recalled = prior_user_messages[count - 1]
+        if asks_what_user_asked:
+            return f"{count}. wcześniejsze pytanie brzmiało: {recalled}"
+        return f"Twoja poprzednia wypowiedź brzmiała: {recalled}"
 
     def _respond(self, text: str) -> DialogResult:
         self.ops.tick()
@@ -148,6 +213,10 @@ class DemoDialog:
             else:
                 reply = "Nie podałaś mi jeszcze swojego imienia. Właścicielem konta demonstracyjnego jest Jan Kowalski."
             return DialogResult(reply, "recall_name")
+
+        recalled = self._recall_from_history(text)
+        if recalled:
+            return DialogResult(recalled, "recall_history")
 
         # 1. Odpowiedź na dopytanie o kartę lub rachunek z poprzedniej tury
         if self.awaiting:
