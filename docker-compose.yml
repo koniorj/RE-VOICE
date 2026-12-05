@@ -1,6 +1,8 @@
 services:
   revoice:
-    build: .
+    build:
+      context: .
+      target: app
     image: revoice:latest
     container_name: revoice
     ports:
@@ -13,15 +15,7 @@ services:
 
   # Testy: docker compose --profile test run --rm tests
   tests:
-    build: .
+    build:
+      context: .
+      target: test
     profiles: ["test"]
-    env_file:
-      - .env
-    volumes:
-      - ./tests:/app/tests:ro
-      - ./pytest.ini:/app/pytest.ini:ro
-    user: "1000:1000"
-    command: ["sh", "-c", "pip install --user -q pytest httpx && python -m pytest -q"]
-    environment:
-      HOME: /tmp
-      PATH: /tmp/.local/bin:/usr/local/bin:/usr/bin:/bin
