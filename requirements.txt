@@ -4,3 +4,4 @@ python-multipart
 requests
 openai
 pydantic-settings
+num2words
