@@ -3,6 +3,7 @@ import base64
 import os
 import logging
 import time
+from datetime import datetime
 from pathlib import Path
 
 from fastapi import FastAPI, File, UploadFile
@@ -29,6 +30,7 @@ READ_ONLY = os.getenv("BANK_READ_ONLY", "").lower() in ("1", "true", "yes")
 bank = create_demo_bank()
 dialog = DemoDialog(bank, DEMO_CUSTOMER_ID, read_only=READ_ONLY)
 chat_history = [{"role": "assistant", "content": greeting()}]
+operation_log = []  # przebieg tur dialogu widoczny w panelu demo
 
 
 def current_state() -> dict:
@@ -51,15 +53,16 @@ def health():
 
 @app.get("/api/state")
 def get_state():
-    return {"state": current_state(), "history": chat_history}
+    return {"state": current_state(), "history": chat_history, "log": operation_log}
 
 
 @app.post("/api/reset")
 def reset_state():
-    global bank, dialog, chat_history
+    global bank, dialog, chat_history, operation_log
     bank = create_demo_bank()
     dialog = DemoDialog(bank, DEMO_CUSTOMER_ID, read_only=READ_ONLY)
     chat_history = [{"role": "assistant", "content": greeting()}]
+    operation_log = []
     return {"status": "reset_ok", "state": current_state()}
 
 
@@ -93,6 +96,9 @@ def _finish(transcript: str, reply: str, intent: str, speak: bool, timings: dict
     if transcript:
         chat_history.append({"role": "user", "content": transcript})
     chat_history.append({"role": "assistant", "content": reply})
+    operation_log.append(
+        {"time": datetime.now().strftime("%H:%M:%S"), "function": intent, "result": reply}
+    )
     audio_b64 = _speak(reply, timings, warnings) if speak else None
     log.info("tura: %r -> [%s] %r | %s", transcript, intent, reply, timings)
     return {
