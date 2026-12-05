@@ -158,6 +158,7 @@ class DemoDialog:
         self.awaiting: str | None = None  # intencja, dla której dopytaliśmy o kartę, rachunek lub limit
         self.draft: dict = {}  # częściowo zebrana zmiana limitu: card_id, limit_type, amount (grosze)
         self.last_reply: str | None = None
+        self.has_introduced = False
         self.last_listed_bills: list[str] = []
         self.lang = "pl"  # język bieżącej rozmowy; odpowiadamy w języku ostatniej wypowiedzi
         self.user_name: str | None = None  # imię podane przez rozmówcę; nie utożsamiamy go z właścicielem konta
@@ -177,6 +178,14 @@ class DemoDialog:
             self.lang = detected
         self._remember_user_name(text)
         result = self._respond(text)
+        if text and not self.has_introduced:
+            introduction = (
+                "Hello, I am your AI banking assistant. "
+                if self.lang == "en"
+                else "Dzień dobry, jestem asystentem AI banku. "
+            )
+            result.reply = introduction + result.reply
+            self.has_introduced = True
         result.lang = self.lang
         self.last_reply = result.reply
         if text and result.intent != "error":

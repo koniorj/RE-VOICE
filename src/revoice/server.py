@@ -31,7 +31,7 @@ READ_ONLY = os.getenv("BANK_READ_ONLY", "").lower() in ("1", "true", "yes")
 
 bank = create_demo_bank()
 dialog = DemoDialog(bank, DEMO_CUSTOMER_ID, read_only=READ_ONLY)
-chat_history = [{"role": "assistant", "content": greeting()}]
+chat_history = []
 operation_log = []  # przebieg tur dialogu widoczny w panelu demo
 
 
@@ -63,7 +63,7 @@ def reset_state():
     global bank, dialog, chat_history, operation_log
     bank = create_demo_bank()
     dialog = DemoDialog(bank, DEMO_CUSTOMER_ID, read_only=READ_ONLY)
-    chat_history = [{"role": "assistant", "content": greeting()}]
+    chat_history = []
     operation_log = []
     return {"status": "reset_ok", "state": current_state()}
 
