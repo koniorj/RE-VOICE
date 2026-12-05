@@ -110,6 +110,7 @@
         state = "idle", // idle | listening | busy | speaking
         sendAfterStop = true,
         currentAudio = null,
+        lastSpeechAt = null,
         turnId = 0;
 
       function setStatus(text) {
@@ -214,6 +215,7 @@
 
           chunks = [];
           sendAfterStop = true;
+          lastSpeechAt = null;
           recorder = new MediaRecorder(stream);
           recorder.ondataavailable = (e) => chunks.push(e.data);
           recorder.onstop = () => {
@@ -251,6 +253,7 @@
           if (rms > threshold) {
             if (speechStart === null) speechStart = now;
             lastVoice = now;
+            if (lastVoice - speechStart >= MIN_SPEECH_MS) lastSpeechAt = lastVoice;
           } else if (speechStart !== null && now - lastVoice > SILENCE_MS) {
             if (lastVoice - speechStart >= MIN_SPEECH_MS) return finishRecording(true);
             speechStart = null; // krótki trzask, nie mowa
@@ -276,6 +279,7 @@
         }
         state = "busy";
         const myTurn = ++turnId;
+        const speechEnd = lastSpeechAt;
         setStatus("⏳ Rozpoznaję i myślę...");
         try {
           const wav = await blobToWav16k(
@@ -287,26 +291,29 @@
             method: "POST",
             body: form,
           });
+          const data = await res.json();
           if (myTurn !== turnId) return; // w międzyczasie reset/przerwanie
-          await handleTurn(await res.json(), true);
+          await handleTurn(data, true, speechEnd);
         } catch (err) {
           state = "idle";
           setStatus("Błąd: " + err.message);
         }
       }
 
-      function showTiming(data) {
+      function showTiming(data, firstAudioMs = null) {
         const t = data.timings || {};
         const parts = [];
         if (t.asr_ms !== undefined) parts.push("ASR " + t.asr_ms + " ms");
         if (t.llm_ms) parts.push("LLM " + t.llm_ms + " ms");
         if (t.tts_ms !== undefined) parts.push("TTS " + t.tts_ms + " ms");
         parts.push("razem " + data.latency_ms + " ms");
+        if (firstAudioMs !== null) parts.push("do pierwszego dźwięku " + firstAudioMs + " ms");
         if (data.model) parts.push("model: " + data.model);
         $("timing").textContent = parts.join(" · ");
       }
 
-      async function handleTurn(data, continueListening) {
+      async function handleTurn(data, continueListening, speechEnd = null) {
+        const myTurn = turnId;
         if (data.transcript) addLine("Ty", data.transcript);
         addLine("Asystent", data.reply);
         showTiming(data);
@@ -314,9 +321,14 @@
           console.warn("Ostrzeżenia:", data.warnings);
         }
         await refreshState();
+        if (myTurn !== turnId) return;
         state = "speaking";
         setStatus("🔊 Asystent mówi... (kliknij, aby przerwać)");
-        await playReply(data.audio_base64);
+        await playReply(data.audio_base64, () => {
+          if (speechEnd !== null && myTurn === turnId) {
+            showTiming(data, Math.round(performance.now() - speechEnd));
+          }
+        });
         if (state !== "speaking") return; // przerwano w trakcie
         state = "idle";
         if (continueListening && $("autoListen").checked) {
@@ -326,11 +338,12 @@
         }
       }
 
-      function playReply(b64) {
+      function playReply(b64, onPlaying) {
         return new Promise((resolve) => {
           if (!b64) return resolve();
           const audio = new Audio("data:audio/wav;base64," + b64);
           currentAudio = audio;
+          audio.addEventListener("playing", onPlaying, { once: true });
           audio.onended = audio.onerror = () => {
             currentAudio = null;
             resolve();
