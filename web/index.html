@@ -418,14 +418,49 @@
         $("messages").scrollTop = $("messages").scrollHeight;
         return el;
       }
+      // Dźwięk myślenia: zapętlony, 2x szybciej (wysokość tonu bez zmian), do końca myślenia.
+      const thinkSound = new Audio("/static/sound.mp3");
+      thinkSound.loop = true;
+      const THINK_VOLUME = 0.1, THINK_FADE_MS = 400;
+      thinkSound.volume = 0;
+      thinkSound.playbackRate = 2.4;
+      thinkSound.preservesPitch = true;
+      let thinkFade = null;
+      // Płynne wejście i wyjście głośności zamiast nagłego startu i urwania dźwięku.
+      function fadeThinkSound(to, onDone) {
+        clearInterval(thinkFade);
+        const from = thinkSound.volume, t0 = performance.now();
+        thinkFade = setInterval(() => {
+          const k = Math.min(1, (performance.now() - t0) / THINK_FADE_MS);
+          thinkSound.volume = Math.max(0, Math.min(1, from + (to - from) * k));
+          if (k >= 1) { clearInterval(thinkFade); if (onDone) onDone(); }
+        }, 30);
+      }
+      function startThinkSound() {
+        clearInterval(thinkFade);
+        thinkSound.volume = 0;
+        thinkSound.currentTime = 0;
+        thinkSound.play().catch(() => {}); // przeglądarka może zablokować bez wcześniejszego kliknięcia
+        fadeThinkSound(THINK_VOLUME);
+      }
+      function stopThinkSound() {
+        if (thinkSound.paused) return;
+        fadeThinkSound(0, () => { thinkSound.pause(); thinkSound.currentTime = 0; });
+      }
+      // Problemy z głosem trafiają tylko do konsoli (F12), nie do czatu.
+      function audioNote(text) {
+        console.warn(text);
+      }
       function showTyping() {
         hideTyping();
+        startThinkSound();
         typingEl = addMsg("bot typing", "");
         typingEl.setAttribute("role", "status");
         typingEl.setAttribute("aria-label", "Asystent myśli");
         typingEl.innerHTML = "<i></i><i></i><i></i>";
       }
       function hideTyping() {
+        stopThinkSound();
         if (typingEl) { typingEl.remove(); typingEl = null; }
       }
 
@@ -709,6 +744,8 @@
         addMsg("bot", data.reply);
         showTiming(data);
         if (data.warnings && data.warnings.length) console.warn("Ostrzeżenia:", data.warnings);
+        const ttsWarn = (data.warnings || []).find((w) => w.startsWith("TTS"));
+        if (!data.audio_base64 && ttsWarn) audioNote("Nie udało się wygenerować głosu. " + ttsWarn.slice(0, 160));
         refreshState();
         setState("speaking");
         if (continueListening && data.audio_base64 && $("autoListen").checked) startListening(true);
@@ -757,6 +794,7 @@
         for (let i = 1; pending && i < next.count; i++) {
           if (state !== "speaking" || myTurn !== turnId) return;
           const chunk = await pending;
+          if (!chunk && state === "speaking" && myTurn === turnId) audioNote("Nie udało się pobrać dalszej części głosu.");
           if (!chunk || state !== "speaking" || myTurn !== turnId) return;
           pending = i + 1 < next.count ? fetchChunk(i + 1) : null;
           await playReply(chunk.audio_base64, () => {});
@@ -773,8 +811,13 @@
             if (currentAudio === audio) currentAudio = null;
             resolve();
           };
-          audio.onpause = audio.onended = audio.onerror = finish;
-          audio.play().catch(finish);
+          audio.onpause = audio.onended = finish;
+          audio.onerror = () => { audioNote("Przeglądarka nie odtworzyła dźwięku (błąd pliku audio)."); finish(); };
+          audio.play().catch((err) => {
+            if (err && err.name === "NotAllowedError") audioNote("Przeglądarka zablokowała odtwarzanie dźwięku.");
+            else if (err && err.name !== "AbortError") audioNote("Nie udało się odtworzyć dźwięku: " + err.name);
+            finish();
+          });
         });
       }
 
