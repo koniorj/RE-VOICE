@@ -19,7 +19,7 @@ def format_pln(grosze: int) -> str:
 
 def create_demo_bank() -> BankService:
     bank = BankService()
-    bank.add_customer(Customer(DEMO_CUSTOMER_ID, "Ewa", "Kowalska"))
+    bank.add_customer(Customer(DEMO_CUSTOMER_ID, "Ewa", "Kowalska", pin="1234"))
 
     account = Account(DEMO_ACCOUNT_ID, balance=450_050)
     bank.add_account(DEMO_CUSTOMER_ID, account)
