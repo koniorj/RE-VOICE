@@ -1,120 +1,136 @@
-# RE:VOICE — Konwersacyjny Asystent Głosowy Banku
+# RE:VOICE — głosowy asystent bankowy
 
-Prototyp wieloturowego asystenta głosowego połączonego z symulowanym systemem bankowym (RE:ENGINEER Hackathon 2026). System obsługuje naturalną rozmowę w języku polskim, zmianę intencji w trakcie dialogu, dwuetapowe potwierdzanie operacji ryzykownych, przerywanie wypowiedzi (_barge-in_) oraz gwarantuje pełną zgodność odpowiedzi z rzeczywistym stanem konta.
+RE:VOICE pozwala rozmawiać z symulowanym bankiem przez mikrofon lub czat. Możesz sprawdzić saldo, ostatnie transakcje, karty, limity i rachunki. Asystent dopytuje o brakujące dane i prosi o potwierdzenie przed zmianą stanu, np. przed zablokowaniem karty lub opłaceniem rachunku. Rozmowa może być prowadzona po polsku lub po angielsku.
 
----
-
-## 1. Struktura repozytorium
+## Struktura repozytorium
 
 ```text
 RE-VOICE/
-├── README.md                  # Dokumentacja projektu, instrukcja uruchomienia i ograniczenia
-├── .env.example               # Szablon zmiennych środowiskowych (adresy tuneli API)
-├── requirements.txt           # Zależności Pythona
-├── data/                      # Nagrania referencyjne MInDS-14 (WAV) i ground_truth.json
+├── Dockerfile                  # Obrazy aplikacji i testów
+├── docker-compose.yml          # Usługa revoice, port 8000 i konfiguracja .env
+├── requirements.txt            # Zależności aplikacji
+├── requirements-dev.txt        # Zależności aplikacji i testów
+├── TASK.pdf, teoria.md          # Treść zadania i materiały projektowe
+├── data/
+│   ├── audio/                  # 14 plików WAV MInDS-14, źródło i licencja w SOURCE.txt
+│   ├── ground_truth.json       # Wzorcowe transkrypcje i etykiety nagrań
+│   └── images/                # Grafiki projektu
 ├── scripts/
-│   ├── smoke_api.py           # Szybki test dostępności zewnętrznych endpointów ASR/TTS/LLM
-│   ├── bench_llm.py           # Benchmark szybkości i poprawności JSON modeli (Bielik / GPT-OSS)
-│   └── eval_asr_intents.py    # Ewaluacja skuteczności ASR + NLU na próbkach MInDS-14
+│   ├── eval_asr_intents.py      # Test 14 WAV, porównanie intencji i tematów, raport CSV
+│   ├── smoke_api.py            # Sprawdzenie dostępności usług ASR, LLM i TTS
+│   └── bench_llm.py            # Porównanie modeli pod kątem trafności i czasu odpowiedzi
 ├── tests/
-│   ├── test_bank.py           # Testy jednostkowe logiki bankowej i stanów operacji
-│   └── test_scenarios.py      # Testy wieloturowych scenariuszy dialogowych i zmiany zdania
+│   ├── test_bank.py            # Operacje na koncie i potwierdzanie zmian
+│   ├── test_demo_dialog.py     # Przebiegi rozmowy i zmiany w symulowanym banku
+│   ├── test_limits_i18n.py     # Limity kart, języki odpowiedzi i odtwarzanie TTS
+│   ├── test_nlu.py             # Parser intencji i mapowanie etykiet referencyjnych
+│   ├── test_nlu_live.py        # Test zdalnego LLM na wzorcowych transkrypcjach
+│   ├── test_server_demo.py     # Endpointy, tury głosowe i obsługa błędów
+│   ├── test_scenarios.py       # Szkic scenariusza end-to-end oznaczony jako pomijany
+│   └── wyniki_RE_VOICE_*.csv   # Zapisany przykładowy przebieg testu audio
 ├── web/
-│   ├── index.html             # Interfejs głosowy (mikrofon, barge-in) i podgląd stanu banku na żywo
-│   └── app.js                 # Logika nagrywania, odtwarzania audio i komunikacji z backendem
+│   ├── index.html              # Panel, mikrofon, odtwarzanie, barge-in i czasy odpowiedzi
+│   └── sound.mp3               # Dźwięk interfejsu
 └── src/revoice/
-    ├── config.py              # Konfiguracja adresów API, limitów i domyślnych modeli
-    ├── server.py              # Serwer FastAPI (orkiestracja tury, proxy do API, metryki)
-    ├── metrics.py             # Pomiar opóźnień (latency) poszczególnych etapów potoku
+    ├── config.py               # Adresy usług, modele i konfiguracja środowiska
+    ├── server.py               # FastAPI, obsługa tur tekstowych i głosowych oraz pomiar czasów
     ├── audio/
-    │   ├── normalize.py       # Konwersja audio (WebM -> WAV PCM 16-bit) oraz zamiana liczb na słowa
-    │   └── chunking.py        # Dzielenie dłuższych wypowiedzi na krótsze fragmenty dla TTS
+    │   ├── normalize.py        # Konwersja do WAV PCM16, przygotowanie nagrań i kwoty słownie
+    │   └── chunking.py         # Dzielenie tekstu na fragmenty do syntezy
     ├── clients/
-    │   ├── _http.py           # Wspólny klient HTTP z obsługą ponowień (retry) i timeoutów
-    │   ├── asr.py             # Klient usługi rozpoznawania mowy (Faster-Whisper Large V3 Turbo)
-    │   ├── tts.py             # Klient syntezy mowy (Chatterbox Multilingual v3, głos dagmara_3)
-    │   └── llm.py             # Klient LLM (Bielik 7B / 4.5B / GPT-OSS) z wymuszonym JSON i fallbackiem
+    │   ├── _http.py            # Obsługa żądań HTTP, ponowień i limitów czasu
+    │   ├── asr.py              # Rozpoznawanie mowy
+    │   ├── llm.py              # Klasyfikacja i odpowiedzi kontekstowe z użyciem LLM
+    │   └── tts.py              # Synteza mowy i pamięć podręczna fragmentów
     ├── bank/
-    │   ├── model.py           # Modele danych konta, kart, rachunków i operacji oczekujących
-    │   └── service.py         # Logika biznesowa (saldo, karty, limity, rachunki, propose/confirm/undo)
+    │   ├── demo.py             # Przykładowe konto, karty, rachunki i stan dla panelu
+    │   ├── model.py            # Modele kont, kart, rachunków i transakcji
+    │   └── service.py          # Symulowana logika bankowa
     └── dialog/
-        ├── nlu.py             # Klasyfikacja intencji (reguły + LLM) i ekstrakcja parametrów (slotów)
-        ├── manager.py         # Zarządzanie stanem rozmowy, historią, zmianą zdania i potwierdzeniami
-        └── responses.py       # Deterministyczne szablony odpowiedzi pod TTS oraz obsługa FAQ
+        ├── demo_dialog.py      # Aktywna obsługa dialogu, reguły i wywołania banku
+        ├── nlu.py              # Lista intencji i tematów, prompt, parser i mapowanie etykiet
+        ├── operations.py       # Proponowanie, potwierdzanie, odrzucanie i cofanie operacji
+        ├── i18n.py, lang.py    # Komunikaty PL/EN i rozpoznawanie języka wypowiedzi
+        ├── manager.py          # Wcześniejsza implementacja menedżera dialogu
+        └── responses.py        # Szablony odpowiedzi, w tym powitanie panelu
 ```
 
----
+## Uruchomienie w Dockerze
 
-## 2. Architektura i przepływ danych
+1. Uruchom Docker Desktop lub Docker Engine z Compose. W katalogu głównym repozytorium przygotuj plik `.env`, którego wymaga Compose. Może być pusty, jeśli działają domyślne adresy z `config.py`. Przy własnej konfiguracji ustaw w nim `ASR_URL`, `TTS_URL`, `LLM_BASE_URL` oraz `LLM_API_KEY` zgodnie z danymi dostawcy.
+2. W tym samym katalogu wykonaj oba polecenia.
 
-1. **Powitanie wstępne:** Na początku sesji asystent przedstawia się jako model językowy obsługujący bank, zanim przejdzie do nasłuchiwania poleceń użytkownika.
-2. **Audio In & ASR:** Przeglądarka nagrywa głos użytkownika, backend konwertuje go do wymaganego formatu `WAV PCM 16-bit` (`normalize.py`) i przesyła do API ASR.
-3. **NLU & Dialog Management:** Tekst trafia do `DialogManager`. Proste potwierdzenia (`tak`, `nie`, `anuluj`) przy oczekującej operacji obsługiwane są natychmiastowo regułami bez wywoływania LLM. Złożone wypowiedzi klasyfikuje `nlu.py` z uwzględnieniem kontekstu ostatnich 6 wypowiedzi.
-4. **Symulowany System Bankowy (Single Source of Truth):** Model językowy **nigdy** nie wykonuje operacji samodzielnie i nie zna salda — zwraca wyłącznie ustrukturyzowany obiekt `{intent, topic, slots}`. Operacje wrażliwe przechodzą dwuetapowo (`propose` $\rightarrow$ `confirm`), a zmiana zamiaru automatycznie porzuca niezatwierdzoną operację.
-5. **Odpowiedź i TTS:** Komunikaty o stanie konta i rachunkach budowane są deterministycznie z wyniku zwróconego przez backend (`responses.py`) z zamianą kwot na formę słowną, a następnie syntetyzowane do pliku WAV przez API TTS.
+   ```sh
+   docker compose build revoice
+   docker compose up revoice
+   ```
 
----
+3. Otwórz [http://localhost:8000/](http://localhost:8000/) i zezwól przeglądarce na dostęp do mikrofonu, jeśli chcesz rozmawiać głosowo. Pełny tryb głosowy wymaga dostępu kontenera do usług ASR, LLM i TTS.
 
-## 3. Wymagania i uruchomienie
+## Jak działa asystent
 
-### Wymagania wstępne
+Przeglądarka wysyła nagranie do FastAPI. ASR zamienia mowę na tekst. Backend używa reguł lub modelu językowego, by ustalić intencję, temat FAQ i parametry operacji. Dane konta i wykonanie operacji obsługuje symulowany bank. TTS zamienia odpowiedź na dźwięk. Panel może zacząć odtwarzanie po otrzymaniu pierwszego fragmentu.
 
-- Python 3.10+
-- Zainstalowany pakiet systemowy **`ffmpeg`** (wymagany do konwersji strumienia audio z przeglądarki do `WAV PCM 16-bit`).
+## API
 
-### Instalacja i start serwera
+Interaktywna dokumentacja Swagger jest dostępna po uruchomieniu aplikacji pod adresem [localhost:8000/docs](http://localhost:8000/docs).
 
-```bash
-# 1. Instalacja zależności Pythona
-pip install -r requirements.txt
+| Metoda i ścieżka | Dane wejściowe | Wynik |
+| --- | --- | --- |
+| `GET /api/health` | — | `{"status":"ok"}` potwierdza dostępność backendu. |
+| `GET /api/state` | — | `state` z kontem, kartami i rachunkami oraz `history` i `log` bieżącego demo. |
+| `POST /api/reset` | — | Reset stanu demo i historii na serwerze. Zwraca `status: "reset_ok"` i stan początkowy. |
+| `POST /api/turn-text` | JSON, np. `{"text":"saldo","speak":false}`. Pole `speak` domyślnie ma wartość `true`. | Odpowiedź asystenta dla tury tekstowej. |
+| `POST /api/turn-audio` | `multipart/form-data`, plik w polu `file`, np. WAV z `data/audio/`. | Transkrypcja i odpowiedź asystenta dla tury głosowej. |
+| `GET /api/greeting` | — | Tekst powitania, audio w base64 i ewentualne ostrzeżenia. |
+| `GET /api/tts-chunk/{job}/{index}` | Identyfikator `job` z `audio_next` i numer fragmentu od `1`. | Kolejny fragment WAV jako `audio_base64` oraz flaga `last`. |
 
-# 2. (Opcjonalnie) Konfiguracja adresów tuneli w .env na podstawie .env.example
-cp .env.example .env
+Obie trasy `turn-*` zwracają `transcript`, `reply`, `intent`, `topic` (temat dla `faq`, w innych turach `null`), `lang`, `model`, bieżący `state` i `warnings`. `audio_base64` zawiera pierwszy fragment odpowiedzi, jeśli udało się go wygenerować. `audio_next` wskazuje kolejne fragmenty, jeśli są dostępne.
 
-# 3. Uruchomienie serwera aplikacji
-# Linux / macOS:
-PYTHONPATH=src uvicorn revoice.server:app --host 127.0.0.1 --port 8080
+`latency_ms` to całkowity czas przetwarzania tury na serwerze, wraz z przygotowaniem pierwszego fragmentu audio, gdy włączono TTS. `timings` zawiera czasy etapów `asr_ms`, `llm_ms` i `tts_ms`, gdy są dostępne. W panelu **Do pierwszego dźwięku** mierzy osobno czas od ostatniej aktywności głosowej wykrytej przez przeglądarkę do rozpoczęcia odtwarzania.
 
-# Windows (PowerShell):
-$env:PYTHONPATH="src"; uvicorn revoice.server:app --host 127.0.0.1 --port 8080
+## Przykładowe wyniki
+
+Po resecie demo prośba „Podaj saldo” powinna zwrócić **4 500,50 zł**. Prośba „Zablokuj kartę debetową” powinna rozpocząć potwierdzanie operacji. Po „Nie, anuluj” karta powinna nadal być aktywna.
+
+W zapisanym przebiegu testu nagrań **14/14** par `intent` i `topic` było zgodnych z etykietami. Poniżej pokazano wybrane wyniki z [raportu CSV](tests/wyniki_RE_VOICE_20261205_161151.csv).
+
+| Nagranie | Intencja | Temat FAQ | Czas serwera |
+| --- | --- | --- | ---: |
+| `voice_p_005.wav` | `get_balance` | — | 8 475 ms |
+| `voice_p_007.wav` | `faq` | `card_issues` | 4 149 ms |
+| `voice_p_013.wav` | `get_transactions` | — | 3 803 ms |
+| `voice_p_014.wav` | `pay_bill` | — | 3 774 ms |
+
+## Sprawdzenie poprawności działania
+
+1. Otwórz [localhost:8000/api/health](http://localhost:8000/api/health) i sprawdź, czy serwer zwraca `{"status":"ok"}`.
+2. Kliknij **Resetuj demo** w panelu. Zapytaj o saldo i sprawdź, czy zgadza się z panelem konta. W Swaggerze możesz też wysłać `{"text":"saldo","speak":false}` do `POST /api/turn-text`. Oczekiwany wynik zawiera `intent: "get_balance"`, `topic: null` i saldo 4 500,50 zł.
+3. Poproś o blokadę karty, odmów potwierdzenia i sprawdź status w panelu. Powtórz próbę z „Tak” i sprawdź, czy karta zmieniła status dopiero po potwierdzeniu. Próba zapisu wymaga wyłączonego trybu `BANK_READ_ONLY`.
+4. W trybie rozmowy ciągłej zacznij mówić podczas odpowiedzi głosowej. Sprawdź, czy odtwarzanie się zatrzymuje i czy asystent reaguje na nową wypowiedź.
+
+Aby przetworzyć wszystkie 14 nagrań, wykonaj poniższe polecenia w katalogu repozytorium. Skrypt wymaga dostępu do zdalnych usług i tworzy własny stan demo w procesie Pythona.
+
+```sh
+python -m pip install -r requirements.txt
+python scripts/eval_asr_intents.py --output wyniki.csv
 ```
 
-Po uruchomieniu otwórz w przeglądarce: **`http://127.0.0.1:8080`**.
+CSV zawiera transkrypcje, klasyfikację, odpowiedzi, stan konta oraz czasy ASR, LLM i TTS. `trafienie_calosci` sprawdza klasyfikację, w tym temat dla FAQ. `audio_dostepne` informuje o dostępności pierwszego fragmentu głosu. Przy ponownym uruchomieniu podaj inną nazwę pliku lub pomiń `--output`, aby zapisać raport z datą w katalogu domowym.
 
----
+Testy banku, dialogu, parsera i API można uruchomić lokalnie. Poniższe polecenia są dla PowerShella. W Bash ustaw ścieżkę poleceniem `export PYTHONPATH=src`.
 
-## 4. Przykładowy przebieg rozmowy (wyniki działania)
+```powershell
+python -m pip install -r requirements-dev.txt
+$env:PYTHONPATH = "src"
+python -m pytest -q
+```
 
-Poniższy zapis ilustruje obsługę braku sygnału, pytań poza domeną, nierozpoznanej intencji oraz odczyt rzeczywistych danych z symulowanego systemu bankowego:
+W sprawdzonym przebiegu przeszły 72 testy, 2 zostały pominięte, a 2 testy płatności zakończyły się błędem. Oba testy przechodzą od wskazania rachunku do „Tak” z pominięciem wyboru karty, którego wymaga obecny dialog.
 
-> **Użytkownik:** _(cisza / niewyraźne nagranie)_  
-> **Asystent:** Przepraszam, nie słyszę Twojego głosu. Czy możesz powtórzyć?
->
-> **Użytkownik:** czemu nie mówisz  
-> **Asystent:** Nie mam problemu z mówieniem, ale może wystąpił błąd w połączeniu. Czy mogę pomóc w czymś innym?
->
-> **Użytkownik:** jakie mam karty  
-> **Asystent:** Nie jestem pewna, czy dobrze zrozumiałam. Mogę podać saldo, ostatnie operacje, limity kart, status karty albo opłacić rachunek.
->
-> **Użytkownik:** jakie mam rachunki  
-> **Asystent:** Masz 3 nieopłacone rachunki. Tauron Energia, 189 złotych, termin 15 grudnia. Orange Internet, 49 złotych 99 groszy, termin 20 grudnia. Współdzielnia mieszkaniowa, 5439 złotych, termin 20 grudnia.
+## Ograniczenia
 
----
-
-## 5. Weryfikacja poprawności i pomiar opóźnień
-
-- **Testy automatyczne:** `pytest tests/` — weryfikacja zmian stanu konta, blokady/odblokowania kart, anulowania operacji oczekujących oraz cofania wykonanych operacji.
-- **Ewaluacja MInDS-14:** `python scripts/eval_asr_intents.py` — pomiar skuteczności rozpoznawania intencji na referencyjnych nagraniach WAV w języku polskim.
-- **Pomiar opóźnień (Latency):** Każda tura rejestruje w `metrics.py` oraz interfejsie webowym czasy poszczególnych etapów:
-  - **ASR:** ~300–700 ms
-  - **LLM (NLU):** ~400–1100 ms (ścieżka regułowa dla potwierdzeń: < 5 ms)
-  - **TTS:** ~600–1500 ms (zależnie od długości tekstu i obciążenia współdzielonego workera)
-
----
-
-## 6. Znane ograniczenia rozwiązania
-
-1. **Brak natywnego streamingu TTS:** Udostępnione API TTS zwraca kompletny plik WAV po zakończeniu syntezy (do 500 znaków na żądanie), co wprowadza stały narzut opóźnienia przed rozpoczęciem odtwarzania pierwszej sylaby.
-2. **Współdzielona infrastruktura API:** Zdalne modele posiadają ograniczoną liczbę równoległych slotów (2–3 na usługę). Przy dużym obciążeniu mogą wystąpić kolejki (do 6–25 s) lub błędy `503` (łagodzone mechanizmem automatycznego fallbacku między modelami).
-3. **Brak detekcji aktywności mowy (VAD) po stronie serwera:** Nagrywanie w przeglądarce sterowane jest ręcznie lub progowo po stronie klienta; hałas w tle może wyzwolić przerwanie wypowiedzi (_barge-in_) lub wysłać pustą próbkę do ASR.
-4. **Ograniczony zbiór intencji domenowych:** System obsługuje zdefiniowany zestaw operacji bankowych i tematów FAQ; zapytania o nieobsługiwane encje (np. listing wszystkich posiadanych kart zamiast ich statusu) skutkują bezpiecznym komunikatem o dostępnych funkcjach.
+- Konto, historia i operacje są symulowane. Aplikacja używa jednego wspólnego stanu w pamięci na proces serwera. Restart lub reset przywraca dane początkowe. Demo działa bez logowania użytkowników.
+- Asystent obsługuje zdefiniowane operacje i tematy FAQ. Wykonywanie przelewów jest poza zakresem demo. Zbiór 14 nagrań sprawdza klasyfikację pojedynczych wypowiedzi, a rozmowy wieloturowe sprawdza się osobno.
+- Błędy i obciążenie zdalnych usług wpływają na trafność, dźwięk i czasy odpowiedzi. Wyniki w CSV dotyczą jednego przebiegu. Przy błędzie TTS panel może pokazać sam tekst odpowiedzi.
+- Wykrywanie mowy działa progowo w przeglądarce. Echo i hałas mogą wywołać przerwanie. Gdy użytkownik wejdzie asystentowi w słowo, panel zatrzymuje odtwarzanie i ignoruje spóźnioną odpowiedź. Żądanie już wysłane do backendu może dokończyć przetwarzanie.
