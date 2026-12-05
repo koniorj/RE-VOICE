@@ -1,0 +1,27 @@
+services:
+  revoice:
+    build: .
+    image: revoice:latest
+    container_name: revoice
+    ports:
+      # localhost jest traktowany przez przeglądarkę jako bezpieczny, więc mikrofon działa
+      - "8000:8000"
+    # Adresy ASR/TTS/LLM i modele z pliku .env (nie jest kopiowany do obrazu)
+    env_file:
+      - .env
+    restart: unless-stopped
+
+  # Testy: docker compose --profile test run --rm tests
+  tests:
+    build: .
+    profiles: ["test"]
+    env_file:
+      - .env
+    volumes:
+      - ./tests:/app/tests:ro
+      - ./pytest.ini:/app/pytest.ini:ro
+    user: "1000:1000"
+    command: ["sh", "-c", "pip install --user -q pytest httpx && python -m pytest -q"]
+    environment:
+      HOME: /tmp
+      PATH: /tmp/.local/bin:/usr/local/bin:/usr/bin:/bin

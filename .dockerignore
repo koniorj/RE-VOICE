@@ -1,0 +1,21 @@
+.git
+.gitignore
+.env
+.env.*
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.venv/
+venv/
+
+# materiały nie potrzebne w obrazie
+data/
+out/
+tests/
+scripts/
+Claude outputs/
+*.zip
+*.pdf
+*.md
+Dockerfile
+docker-compose.yml
