@@ -1,4 +1,6 @@
-KRYTYCZNE PUNKTY:
+## WYMAGANIA:
+
+#### KRYTYCZNE PUNKTY:
 
 - Oddzielenie stanu systemu od pamięci LLM (Brak halucynacji): To najważniejszy punkt zadania. Jeśli użytkownik powie „Zablokuj kartę”, a potem w trakcie wykonywania przerwie i powie „Jednak nie, cofnij to”, stan w bazie danych musi odpowiadać rzeczywistości, a asystent nie może potwierdzić operacji, która nie zaszła. Zawsze wymuszaj na modelu, aby raportował wyłącznie to, co zwróciła funkcja w kodzie.
 - Obsługa Barge-in (Przerywanie): W prostych prototypach odtwarzanie pliku WAV blokuje cały program. Odtwarzanie audio musi działać asynchronicznie (w osobnym wątku/procesie lub przez Web Audio API w przeglądarce), aby detekcja nowego dźwięku (VAD) lub akcja użytkownika natychmiast przerywała odtwarzanie i czyściła kolejkę audio.
