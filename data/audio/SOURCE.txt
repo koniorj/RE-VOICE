@@ -1,0 +1,6 @@
+PolyAI MInDS-14, Polish (pl-PL)
+https://huggingface.co/datasets/PolyAI/minds14
+License: CC BY 4.0
+https://creativecommons.org/licenses/by/4.0/
+Modified: selected subset, mono PCM16, resampled to 16000 Hz.
+Citation: Gerz et al., 2021, Multilingual and Cross-Lingual Intent Detection from Spoken Data.
