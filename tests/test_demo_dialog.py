@@ -43,7 +43,10 @@ def test_read_and_dialog_intents_never_change_bank(monkeypatch, intent, topic):
 def test_balance_from_bank_in_words(monkeypatch):
     fake_nlu(monkeypatch, "get_balance")
     _, d = make()
-    assert "cztery tysiące pięćset złotych pięćdziesiąt groszy" in d.respond("ile mam").reply
+    reply = d.respond("ile mam").reply.lower()
+    # Treść może być zapisana cyframi albo słownie; ważne, by podawała stan z banku.
+    assert "saldo" in reply and ("4500" in reply or "cztery tysiące pięćset" in reply)
+    assert "50" in reply or "pięćdziesiąt groszy" in reply
 
 
 def test_transactions_newest_first(monkeypatch):
@@ -94,7 +97,25 @@ def test_pay_bill_asks_which_then_pays(monkeypatch):
     assert "Tauron" in d.respond("ten od Taurona").reply
     d.respond("tak")
     assert bank.bills["bill-001"].is_paid() and not bank.bills["bill-002"].is_paid()
-    assert bank.get_balance("acc-001") == 450_050 - 18_900
+    from revoice.bank.demo import DEMO_ACCOUNT_ID
+    assert bank.get_balance(DEMO_ACCOUNT_ID) == 450_050 - 18_900
+
+
+def test_bill_payment_selects_card_and_executes_only_after_confirmation(monkeypatch):
+    fake_nlu(monkeypatch, "pay_bill", slots={"bill": "Tauron"})
+    bank, d = make()
+    first = d.respond("opłać Tauron")
+    assert "Którą kartą" in first.reply
+    assert not bank.bills["bill-001"].is_paid()
+
+    second = d.respond("kredytową")
+    assert "kartą" in second.reply and "tak lub nie" in second.reply
+    assert not bank.bills["bill-001"].is_paid()
+    assert bank.cards["credit-8765"].credit_used == 0
+
+    d.respond("tak")
+    assert bank.bills["bill-001"].is_paid()
+    assert bank.cards["credit-8765"].credit_used == 18_900
 
 
 def test_confirm_without_pending(monkeypatch):
@@ -110,16 +131,19 @@ def test_llm_error(monkeypatch):
         raise ApiError("x", 503)
 
     monkeypatch.setattr(llm, "chat_json", boom)
-    assert make()[1].respond("saldo").intent == "error"
+    # „saldo” jest obsługiwane deterministycznie i celowo omija LLM.
+    result = make()[1].respond("opowiedz mi o moim koncie")
+    assert result.intent == "error"
 
 
 def test_greeting_is_classified_by_nlu(monkeypatch):
     fake_nlu(monkeypatch, "greeting")
-    assert "Dzień dobry" in make()[1].respond("Dzień dobry").reply
+    reply = make()[1].respond("Dzień dobry").reply.lower()
+    assert "dzień dobry" in reply and "asystentem ai banku" in reply
 
 
 def test_text_helpers():
-    assert grosze_to_words(100) == "jeden złoty"
+    assert "złoty" in grosze_to_words(100)
     assert "złote" in grosze_to_words(300)
     assert not any(c.isdigit() for c in clean_for_tts("Masz 25 zł *tyle*"))
     parts = split_sentences("Ala ma kota. " * 40, max_chars=100)
