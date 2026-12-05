@@ -11,7 +11,6 @@ from .service import BankService
 DEMO_CUSTOMER_ID = "4502001984"
 DEMO_ACCOUNT_ID = "61 1090 1014 0000 0712 1981 2874"
 
-
 def format_pln(grosze: int) -> str:
     sign = "-" if grosze < 0 else ""
     zl, gr = divmod(abs(grosze), 100)
