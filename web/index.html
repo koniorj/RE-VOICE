@@ -5,23 +5,24 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>AI Bank · RE:VOICE</title>
     <script>
-      // Ustaw motyw przed renderem, aby uniknąć mignięcia nieodpowiedniego wariantu.
+      // Motyw ustawiany synchronicznie przed pierwszym renderem (bez mignięcia).
       (function () {
-        let theme = null;
-        try { theme = localStorage.getItem("theme"); } catch (_err) {}
-        if (theme !== "light" && theme !== "dark") {
-          theme = window.matchMedia?.("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+        var t = null;
+        try { t = localStorage.getItem("theme"); } catch (e) {}
+        if (t !== "light" && t !== "dark") {
+          t = window.matchMedia && matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
         }
-        document.documentElement.setAttribute("data-theme", theme);
+        document.documentElement.setAttribute("data-theme", t);
       })();
     </script>
     <style>
+      /* ===== Design tokens: jedyne miejsce z kolorami ===== */
       :root {
         color-scheme: light;
         --bg: #fff5f2;
         --surface: #ffffff;
         --ink: #2b1230;
-        --muted: #7a5f75;
+        --muted: #7a5f75; /* lekko przyciemniony względem #8A6F85 (kontrast AA) */
         --line: #f0dce0;
         --primary: #d81e6c;
         --primary-2: #ff7a45;
@@ -41,7 +42,7 @@
         --ink: #f6ebff;
         --muted: #a793c4;
         --line: #34224f;
-        --primary: #dd1a7b;
+        --primary: #dd1a7b; /* lekko przyciemniony względem #E91E84 (kontrast AA z białym tekstem) */
         --primary-2: #ff9a3c;
         --on-primary: #ffffff;
         --ok: #19e3c8;
@@ -299,7 +300,6 @@
       <aside class="card chat">
         <div class="chat-head">
           <h2>AI Bank</h2>
-          <button id="greetingBtn" hidden type="button">Odtwórz powitanie</button>
           <label class="chip" style="cursor: pointer" title="Po odpowiedzi asystent sam znów nasłuchuje">
             <input type="checkbox" id="autoListen" checked style="margin: 0" /> ciągła
           </label>
@@ -393,32 +393,6 @@
         if (typingEl) { typingEl.remove(); typingEl = null; }
       }
 
-      async function apiFetch(path, options) {
-        try {
-          return await fetch(path, options);
-        } catch (_err) {
-          throw new Error(
-            `Nie można połączyć się z backendem pod adresem ${location.origin}. Uruchom serwer RE:VOICE i otwórz panel pod http://127.0.0.1:8000.`,
-          );
-        }
-      }
-
-      async function responseJson(res) {
-        const body = await res.text();
-        let data;
-        try {
-          data = JSON.parse(body);
-        } catch (_err) {
-          const preview = body.slice(0, 300).replace(/\s+/g, " ");
-          throw new Error(`Serwer zwrócił niepoprawną odpowiedź (HTTP ${res.status}): ${preview || "brak treści"}`);
-        }
-        if (!res.ok) {
-          const detail = typeof data.detail === "string" ? data.detail : JSON.stringify(data);
-          throw new Error(`Błąd serwera HTTP ${res.status}: ${detail}`);
-        }
-        return data;
-      }
-
       // ---- stan banku, historia operacji ----
       const fmtPln = (g) => (g / 100).toLocaleString("pl-PL", { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + " PLN";
 
@@ -458,7 +432,7 @@
       }
 
       async function refreshState(restoreChat = false) {
-        const data = await responseJson(await apiFetch("/api/state"));
+        const data = await (await fetch("/api/state")).json();
         renderState(data.state);
         renderLog(data.log || []);
         if (restoreChat) {
@@ -468,18 +442,12 @@
 
       async function resetDemo() {
         stopEverything();
-        try {
-          await responseJson(await apiFetch("/api/reset", { method: "POST" }));
-          $("messages").innerHTML = '<div class="hint" id="hint">Kliknij mikrofon i zapytaj o saldo albo wpisz polecenie.</div>';
-          $("totalTime").textContent = "";
-          for (const id of ["tAsr", "tLlm", "tTts", "tSum", "tFirstAudio"]) $(id).textContent = "—";
-          $("tModel").textContent = "";
-          await refreshState(true);
-          await playInitialGreeting();
-        } catch (err) {
-          setState("idle");
-          addMsg("bot", "Błąd: " + err.message);
-        }
+        await fetch("/api/reset", { method: "POST" });
+        $("messages").innerHTML = '<div class="hint" id="hint">Kliknij mikrofon i zapytaj o saldo albo wpisz polecenie.</div>';
+        $("totalTime").textContent = "";
+        for (const id of ["tAsr", "tLlm", "tTts", "tSum", "tFirstAudio"]) $(id).textContent = "—";
+        $("tModel").textContent = "";
+        refreshState();
       }
 
       // ---- czasy ----
@@ -597,9 +565,10 @@
           const wav = await blobToWav16k(new Blob(chunks, { type: recorder.mimeType }));
           const form = new FormData();
           form.append("file", wav, "recording.wav");
-          const res = await apiFetch("/api/turn-audio", { method: "POST", body: form });
+          const res = await fetch("/api/turn-audio", { method: "POST", body: form });
+          const data = await res.json();
           if (myTurn !== turnId) return; // w międzyczasie reset lub przerwanie
-          await handleTurn(await responseJson(res), true, speechEnd);
+          await handleTurn(data, true, speechEnd);
         } catch (err) {
           hideTyping();
           setState("idle");
@@ -614,7 +583,7 @@
         addMsg("bot", data.reply);
         showTiming(data);
         if (data.warnings && data.warnings.length) console.warn("Ostrzeżenia:", data.warnings);
-        await refreshState();
+        refreshState();
         setState("speaking");
         await playReply(data.audio_base64, () => {
           if (speechEnd !== null && myTurn === turnId) {
@@ -635,29 +604,6 @@
           audio.onended = audio.onerror = () => { currentAudio = null; resolve(); };
           audio.play().catch(() => resolve());
         });
-      }
-
-      async function playInitialGreeting() {
-        const button = $("greetingBtn");
-        try {
-          const res = await apiFetch("/api/greeting");
-          const data = await responseJson(res);
-          if (!data.audio_base64) {
-            button.hidden = false;
-            return;
-          }
-          const audio = new Audio("data:audio/wav;base64," + data.audio_base64);
-          currentAudio = audio;
-          audio.onended = audio.onerror = () => {
-            currentAudio = null;
-            button.hidden = true;
-          };
-          await audio.play();
-        } catch (_err) {
-          // Przeglądarka zablokowała autoplay albo TTS nie odpowiedział.
-          currentAudio = null;
-          button.hidden = false;
-        }
       }
 
       $("greetingBtn").onclick = async () => {
@@ -698,7 +644,7 @@
             body: JSON.stringify({ text }),
           });
           if (myTurn !== turnId) return;
-          const data = await responseJson(res);
+          const data = await res.json();
           data.transcript = ""; // tekst użytkownika już jest na czacie
           await handleTurn(data, false);
         } catch (err) {
@@ -723,15 +669,11 @@
       $("themeBtn").onclick = () => {
         const next = document.documentElement.getAttribute("data-theme") === "dark" ? "light" : "dark";
         document.documentElement.setAttribute("data-theme", next);
-        try { localStorage.setItem("theme", next); } catch (_err) {}
+        try { localStorage.setItem("theme", next); } catch (e) {}
       };
 
       setState("idle");
-      refreshState(true).catch((err) => {
-        setState("idle");
-        addMsg("bot", "Błąd: " + err.message);
-      });
-      playInitialGreeting();
+      refreshState(true);
     </script>
   </body>
 </html>

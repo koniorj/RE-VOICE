@@ -1,6 +1,6 @@
 """Dane startowe demo zbudowane na klasach z model.py i service.py (bez zmian w tych plikach).
 
-Domyślny klient: Jan Kowalski, jedno konto z dwiema kartami, dwa nieopłacone rachunki.
+Domyślny klient: Ewa Kowalska, jedno konto z dwiema kartami, dwa nieopłacone rachunki.
 Kwoty w groszach. Funkcja snapshot() robi z banku słownik do podglądu w panelu.
 """
 from __future__ import annotations
@@ -20,7 +20,7 @@ def format_pln(grosze: int) -> str:
 
 def create_demo_bank() -> BankService:
     bank = BankService()
-    bank.add_customer(Customer(DEMO_CUSTOMER_ID, "Jan", "Kowalski"))
+    bank.add_customer(Customer(DEMO_CUSTOMER_ID, "Ewa", "Kowalska"))
 
     account = Account(DEMO_ACCOUNT_ID, balance=450_050)
     bank.add_account(DEMO_CUSTOMER_ID, account)
@@ -38,6 +38,7 @@ def create_demo_bank() -> BankService:
 
     bank.add_bill(Bill("bill-001", DEMO_CUSTOMER_ID, "Tauron Energia", 18_900, "2026-12-15"))
     bank.add_bill(Bill("bill-002", DEMO_CUSTOMER_ID, "Orange Internet", 4_999, "2026-12-20"))
+    bank.add_bill(Bill("bill-003", DEMO_CUSTOMER_ID, "Współdzielnia mieszkaniowa", 543_900, "2026-12-20"))
     return bank
 
 

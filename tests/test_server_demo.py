@@ -62,3 +62,17 @@ def test_block_via_api_changes_real_bank(monkeypatch):
     assert r["state"]["accounts"][0]["cards"][0]["status"] == "BLOCKED"
     r = c.post("/api/reset").json()
     assert r["state"]["accounts"][0]["cards"][0]["status"] == "ACTIVE"
+
+
+def test_operation_log_records_turns_and_resets(monkeypatch):
+    class R:
+        model = "fake"
+
+    monkeypatch.setattr(llm, "chat_json", lambda *a, **k: (Nlu("get_balance", None, {}), R()))
+    c = TestClient(server.app)
+    c.post("/api/reset")
+    c.post("/api/turn-text", json={"text": "saldo", "speak": False})
+    log = c.get("/api/state").json()["log"]
+    assert len(log) == 1 and log[0]["function"] == "get_balance" and "złotych" in log[0]["result"]
+    c.post("/api/reset")
+    assert c.get("/api/state").json()["log"] == []
