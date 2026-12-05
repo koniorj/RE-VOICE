@@ -5,7 +5,7 @@ Kwoty w groszach. Funkcja snapshot() robi z banku słownik do podglądu w panelu
 """
 from __future__ import annotations
 
-from .model import Account, Bill, Card, Customer, LimitType, Transaction, TransactionType
+from .model import Account, Bill, Card, Customer, LimitType, Transaction, TransactionType, CardType
 from .service import BankService
 
 DEMO_CUSTOMER_ID = "c-001"
@@ -25,8 +25,8 @@ def create_demo_bank() -> BankService:
     account = Account(DEMO_ACCOUNT_ID, balance=450_050)
     bank.add_account(DEMO_CUSTOMER_ID, account)
 
-    bank.add_card(Card("debit-4321", "4321", account))
-    bank.add_card(Card("credit-8765", "8765", account))
+    bank.add_card(Card("debit-4321", CardType.DEBET, "4321", account))
+    bank.add_card(Card("credit-8765", CardType.CREDIT, "8765", account))
 
     # Historia sprzed startu demo: dopisujemy wpisy, saldo ustawione wyżej już je uwzględnia.
     for tx in (
