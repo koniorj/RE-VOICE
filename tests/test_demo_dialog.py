@@ -113,8 +113,8 @@ def test_llm_error(monkeypatch):
     assert make()[1].respond("saldo").intent == "error"
 
 
-def test_social_without_llm(monkeypatch):
-    monkeypatch.setattr(llm, "chat_json", lambda *a, **k: 1 / 0)
+def test_greeting_is_classified_by_nlu(monkeypatch):
+    fake_nlu(monkeypatch, "greeting")
     assert "Dzień dobry" in make()[1].respond("Dzień dobry").reply
 
 
@@ -126,7 +126,7 @@ def test_text_helpers():
     assert all(len(p) <= 100 for p in parts) and len(parts) > 1
 
 
-def test_history_keeps_last_four_and_reaches_llm(monkeypatch):
+def test_history_keeps_last_twelve_turns_and_reaches_llm(monkeypatch):
     seen = []
 
     class R:
@@ -138,7 +138,10 @@ def test_history_keeps_last_four_and_reaches_llm(monkeypatch):
 
     monkeypatch.setattr(llm, "chat_json", fake)
     _, d = make()
-    for i in range(6):
+    for i in range(15):
         d.respond(f"pytanie numer {i}")
-    assert len(d.history) == 4
-    assert "pytanie numer 0" not in seen[-1] and "pytanie numer 1" in seen[-1] and "pytanie numer 4" in seen[-1]
+    history = seen[-1].split("### HISTORIA ROZMOWY", 1)[1].split("### STAN DIALOGU", 1)[0]
+    assert len(d.history) == 12
+    assert "pytanie numer 1" not in history
+    assert "pytanie numer 2" in history and "pytanie numer 13" in history
+    assert "pytanie numer 14" not in history
