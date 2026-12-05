@@ -785,7 +785,30 @@
       };
 
       setState("idle");
-      refreshState(true);
+      refreshState(true).then(playStartupGreeting).catch((err) => addMsg("bot", "Nie udało się pobrać stanu: " + err.message));
+
+      async function playStartupGreeting() {
+        try {
+          const data = await responseJson(await apiFetch("/api/greeting"));
+          if (!data.audio_base64) return;
+          const audio = new Audio("data:audio/wav;base64," + data.audio_base64);
+          currentAudio = audio;
+          try {
+            await audio.play();
+            audio.onended = () => { currentAudio = null; };
+          } catch (_) {
+            currentAudio = null;
+            const row = addMsg("bot", "");
+            const button = document.createElement("button");
+            button.type = "button";
+            button.textContent = "Odtwórz powitanie";
+            button.onclick = () => audio.play().catch(() => {});
+            row.appendChild(button);
+          }
+        } catch (err) {
+          console.warn("Nie udało się odtworzyć powitania:", err);
+        }
+      }
     </script>
   </body>
 </html>

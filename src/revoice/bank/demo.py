@@ -25,8 +25,8 @@ def create_demo_bank() -> BankService:
     account = Account(DEMO_ACCOUNT_ID, balance=450_050)
     bank.add_account(DEMO_CUSTOMER_ID, account)
 
-    bank.add_card(Card("debit-4321", "4321", account))
-    bank.add_card(Card("credit-8765", "8765", account))
+    bank.add_card(Card("debit-4321", "4321", account, card_type="debit"))
+    bank.add_card(Card("credit-8765", "8765", account, card_type="credit"))
 
     # Historia sprzed startu demo: dopisujemy wpisy, saldo ustawione wyżej już je uwzględnia.
     for tx in (
@@ -63,7 +63,8 @@ def _signed(tx) -> int:
 def _card_view(bank: BankService, card) -> dict:
     return {
         "id": card.card_id,
-        "name": CARD_NAMES.get(card.card_id.split("-")[0], "Karta"),
+        "type": card.card_type,
+        "name": CARD_NAMES.get(card.card_type, "Karta"),
         "last4": card.get_last_four_digits(),
         "status": card.status.value,
         "limits": [

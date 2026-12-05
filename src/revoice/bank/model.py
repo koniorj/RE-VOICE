@@ -135,8 +135,13 @@ class Account:
 
 class Card:
 
-    def __init__(self, card_id, last_four_digits, account, limits=None):
+    def __init__(self, card_id, last_four_digits, account, limits=None, *, card_type=None):
         self.card_id = card_id
+        # Typ jest osobną cechą domenową. Wnioskowanie z ID zostaje tylko
+        # jako zgodność wsteczna dla starszych miejsc tworzących karty.
+        self.card_type = card_type or str(card_id).split("-")[0]
+        if self.card_type not in {"debit", "credit"}:
+            raise ValueError("card_type must be 'debit' or 'credit'")
         self.last_four_digits = last_four_digits
         self.account = account
         self.status = CardStatus.ACTIVE
