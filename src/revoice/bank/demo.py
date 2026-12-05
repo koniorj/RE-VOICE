@@ -24,8 +24,6 @@ def create_demo_bank() -> BankService:
     account = Account(DEMO_ACCOUNT_ID, balance=450_050)
     bank.add_account(DEMO_CUSTOMER_ID, account)
 
-    bank.add_card(Card("debit-4321","4321", account, CardType.DEBET))
-    bank.add_card(Card("credit-8765", "8765", account, CardType.CREDIT, credit_limit=1_000_000))
     bank.add_card(Card("debit-4321", "4321", account, card_type=CardType.DEBET))
     bank.add_card(Card("credit-8765", "8765", account, card_type=CardType.CREDIT, credit_limit=1_000_000))
 
