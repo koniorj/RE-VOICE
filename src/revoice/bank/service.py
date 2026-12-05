@@ -162,7 +162,7 @@ class BankingService:
 
     def __init__(self):
         self.domain = BankService()
-        self.customer = Customer("customer-1", "Jan", "Kowalski")
+        self.customer = Customer("customer-1", "Ewa", "Kowalska")
         self.account = Account("account-1", balance=450_050, currency="PLN")
         self.domain.add_customer(self.customer)
         self.domain.add_account(self.customer.customer_id, self.account)
