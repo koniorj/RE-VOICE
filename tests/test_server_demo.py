@@ -22,7 +22,7 @@ def test_text_and_audio_turn(monkeypatch):
         model = "fake"
 
     monkeypatch.setattr(llm, "chat_json", lambda *a, **k: (Nlu("get_balance", None, {}), R()))
-    monkeypatch.setattr(tts_client, "synthesize_text", lambda t: type("T", (), {"wav": _wav(0.5)})())
+    monkeypatch.setattr(tts_client, "synth_chunk", lambda c, lang=None, settings=None: _wav(0.5))
 
     class A:
         text = "ile mam na koncie"
@@ -40,10 +40,10 @@ def test_text_and_audio_turn(monkeypatch):
 
 
 def test_tts_failure_falls_back_to_text(monkeypatch):
-    def boom(t):
+    def boom(c, lang=None, settings=None):
         raise RuntimeError("down")
 
-    monkeypatch.setattr(tts_client, "synthesize_text", boom)
+    monkeypatch.setattr(tts_client, "synth_chunk", boom)
     r = TestClient(server.app).post("/api/turn-text", json={"text": "dzień dobry"}).json()
     assert r["audio_base64"] is None and r["warnings"]
 
@@ -53,7 +53,7 @@ def test_block_via_api_changes_real_bank(monkeypatch):
         model = "fake"
 
     monkeypatch.setattr(llm, "chat_json", lambda *a, **k: (Nlu("block_card", None, {"card": "4321"}), R()))
-    monkeypatch.setattr(tts_client, "synthesize_text", lambda t: type("T", (), {"wav": _wav(0.5)})())
+    monkeypatch.setattr(tts_client, "synth_chunk", lambda c, lang=None, settings=None: _wav(0.5))
     c = TestClient(server.app)
     c.post("/api/reset")
     r = c.post("/api/turn-text", json={"text": "zablokuj kartę 4321"}).json()

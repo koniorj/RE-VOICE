@@ -3,10 +3,11 @@ import base64
 import os
 import logging
 import time
+import uuid
 from datetime import datetime
 from pathlib import Path
 
-from fastapi import FastAPI, File, UploadFile
+from fastapi import FastAPI, File, HTTPException, UploadFile
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
@@ -16,6 +17,7 @@ from .clients import asr as asr_client
 from .clients import tts as tts_client
 from .bank.demo import DEMO_CUSTOMER_ID, create_demo_bank, snapshot
 from .dialog.demo_dialog import DemoDialog
+from .dialog.i18n import msg
 from .dialog.responses import greeting
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
@@ -70,18 +72,56 @@ def _ms(t0: float) -> int:
     return round((time.perf_counter() - t0) * 1000)
 
 
-def _speak(text: str, timings: dict, warnings: list):
-    """Synteza mowy. Gdy TTS zawiedzie, zwraca None, a demo pokazuje sam tekst."""
+# Kolejne fragmenty odpowiedzi (po pierwszym zdaniu) czekają tu na pobranie przez przeglądarkę.
+TTS_JOBS: dict[str, tuple[float, list]] = {}
+TTS_JOB_TTL_S = 300
+CHUNK_WAIT_S = 60
+
+
+def _b64(wav: bytes) -> str:
+    return base64.b64encode(wav).decode("ascii")
+
+
+def _speak(text: str, timings: dict, warnings: list, lang: str = "pl"):
+    """Synteza mowy z odtwarzaniem po kawałkach.
+
+    Zwraca (audio pierwszego zdania, opis kolejnych fragmentów lub None). Pierwszy dźwięk jest gotowy
+    po jednym zdaniu, nie po całej odpowiedzi; resztę syntezuje pula w tle. Gdy TTS zawiedzie,
+    zwraca (None, None) i demo pokazuje sam tekst.
+    """
     t0 = time.perf_counter()
     try:
-        audio = tts_client.synthesize_text(text)
-        return base64.b64encode(audio.wav).decode("ascii")
+        futures = tts_client.start_speech(text, lang)
+        first = _b64(futures[0].result(timeout=CHUNK_WAIT_S))
+        nxt = None
+        if len(futures) > 1:
+            now = time.time()
+            for key in [k for k, (ts, _) in TTS_JOBS.items() if now - ts > TTS_JOB_TTL_S]:
+                TTS_JOBS.pop(key, None)
+            job = uuid.uuid4().hex
+            TTS_JOBS[job] = (now, futures)
+            nxt = {"job": job, "count": len(futures)}
+        return first, nxt
     except Exception as exc:  # noqa: BLE001 - demo ma nie padać, tylko zgłosić problem
         warnings.append(f"TTS: {exc}")
         log.warning("TTS nie zadziałało: %s", exc)
-        return None
+        return None, None
     finally:
         timings["tts_ms"] = _ms(t0)
+
+
+@app.get("/api/tts-chunk/{job}/{index}")
+async def tts_chunk(job: str, index: int):
+    """Kolejny fragment odpowiedzi (index od 1); czeka, aż synteza go skończy."""
+    entry = TTS_JOBS.get(job)
+    if entry is None or not 0 < index < len(entry[1]):
+        raise HTTPException(status_code=404, detail="Nie ma takiego fragmentu audio.")
+    try:
+        wav = await asyncio.to_thread(entry[1][index].result, CHUNK_WAIT_S)
+    except Exception as exc:  # noqa: BLE001
+        log.warning("TTS fragment %s/%s: %s", job, index, exc)
+        raise HTTPException(status_code=502, detail=f"TTS: {exc}")
+    return {"audio_base64": _b64(wav), "last": index == len(entry[1]) - 1}
 
 
 @app.get("/api/greeting")
@@ -89,22 +129,35 @@ async def get_greeting():
     """Zwraca nagranie powitania do jednorazowego odtworzenia przy starcie panelu."""
     timings, warnings = {}, []
     text = chat_history[0]["content"] if chat_history else greeting()
-    return {"reply": text, "audio_base64": await asyncio.to_thread(_speak, text, timings, warnings), "warnings": warnings}
+    audio = await asyncio.to_thread(_greeting_audio, text, timings, warnings)
+    return {"reply": text, "audio_base64": audio, "warnings": warnings}
 
 
-def _finish(transcript: str, reply: str, intent: str, speak: bool, timings: dict, warnings: list, t0: float, model=None):
+def _greeting_audio(text: str, timings: dict, warnings: list):
+    """Powitanie jest zawsze to samo, więc po pierwszym razie wraca z pamięci podręcznej TTS."""
+    try:
+        futures = tts_client.start_speech(text, "pl")
+        return _b64(tts_client.concat_wavs([f.result(timeout=CHUNK_WAIT_S) for f in futures]))
+    except Exception as exc:  # noqa: BLE001
+        warnings.append(f"TTS: {exc}")
+        return None
+
+
+def _finish(transcript: str, reply: str, intent: str, speak: bool, timings: dict, warnings: list, t0: float, model=None, lang: str = "pl"):
     if transcript:
         chat_history.append({"role": "user", "content": transcript})
     chat_history.append({"role": "assistant", "content": reply})
     operation_log.append(
         {"time": datetime.now().strftime("%H:%M:%S"), "function": intent, "result": reply}
     )
-    audio_b64 = _speak(reply, timings, warnings) if speak else None
+    audio_b64, audio_next = _speak(reply, timings, warnings, lang) if speak else (None, None)
     log.info("tura: %r -> [%s] %r | %s", transcript, intent, reply, timings)
     return {
         "transcript": transcript,
         "reply": reply,
         "audio_base64": audio_b64,
+        "audio_next": audio_next,  # {"job", "count"}: kolejne fragmenty pod /api/tts-chunk/{job}/{i}
+        "lang": lang,
         "state": current_state(),
         "latency_ms": _ms(t0),
         "timings": timings,
@@ -114,12 +167,12 @@ def _finish(transcript: str, reply: str, intent: str, speak: bool, timings: dict
     }
 
 
-def _reply_turn(transcript: str, speak: bool, timings: dict, warnings: list, t0: float):
-    result = dialog.respond(transcript)
+def _reply_turn(transcript: str, speak: bool, timings: dict, warnings: list, t0: float, asr_lang: str | None = None):
+    result = dialog.respond(transcript, asr_lang)
     timings["llm_ms"] = result.llm_ms
     if result.note:
         warnings.append(f"LLM: {result.note}")
-    return _finish(transcript, result.reply, result.intent, speak, timings, warnings, t0, result.model)
+    return _finish(transcript, result.reply, result.intent, speak, timings, warnings, t0, result.model, result.lang)
 
 
 def _process_text(text: str, speak: bool) -> dict:
@@ -135,20 +188,26 @@ def _process_audio(audio_bytes: bytes) -> dict:
         wav = ensure_wav16k(audio_bytes)
     except AudioError as exc:
         warnings.append(f"Audio: {exc}")
-        return _finish("", "Nie dosłyszałam. Proszę powtórzyć.", "no_speech", True, timings, warnings, t0)
+        return _finish("", msg(dialog.lang, "no_speech"), "no_speech", True, timings, warnings, t0, lang=dialog.lang)
 
     t1 = time.perf_counter()
     try:
-        transcript = asr_client.transcribe(wav).text
+        result = asr_client.transcribe(wav)  # ASR_LANGUAGE=auto: model sam rozpoznaje polski i angielski
+        detected = getattr(result, "language", None)
+        if detected and detected not in ("pl", "en"):
+            # Krótkie polskie wypowiedzi bywają rozpoznane jako inny język; ponawiamy z polskim.
+            result = asr_client.transcribe(wav, language="pl")
+            detected = "pl"
+        transcript = result.text
     except Exception as exc:  # noqa: BLE001
         warnings.append(f"ASR: {exc}")
         log.warning("ASR nie zadziałało: %s", exc)
-        return _finish("", "Przepraszam, nie mogę teraz rozpoznać mowy. Spróbuj za moment.", "error", True, timings, warnings, t0)
+        return _finish("", msg(dialog.lang, "asr_error"), "error", True, timings, warnings, t0, lang=dialog.lang)
     timings["asr_ms"] = _ms(t1)
 
     if not transcript:
-        return _finish("", "Nie dosłyszałam. Proszę powtórzyć.", "no_speech", True, timings, warnings, t0)
-    return _reply_turn(transcript, True, timings, warnings, t0)
+        return _finish("", msg(dialog.lang, "no_speech"), "no_speech", True, timings, warnings, t0, lang=dialog.lang)
+    return _reply_turn(transcript, True, timings, warnings, t0, detected)
 
 
 @app.post("/api/turn-text")

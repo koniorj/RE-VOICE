@@ -150,6 +150,30 @@
       .acc-body em { color: var(--ink); font-style: normal; background: var(--bg); padding: 1px 6px; border-radius: 6px; }
 
       .spacer { flex: 1; }
+      /* szczegóły karty / rachunków: pojawiają się w pustym miejscu dopiero po kliknięciu chipa */
+      .left > .spacer.open { flex: 1 0 auto; min-height: 240px; display: flex; }
+      .detail { flex: 1; display: flex; flex-direction: column; gap: 14px; padding: 18px 20px; overflow-y: auto; animation: detailIn 0.18s ease-out; }
+      .detail[hidden] { display: none; }
+      @keyframes detailIn { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+      @media (prefers-reduced-motion: reduce) { .detail { animation: none; } }
+      .detail-head { display: flex; align-items: center; gap: 10px; }
+      .detail-head h3 { margin: 0; font-size: 15px; font-weight: 650; }
+      .detail-head .x { margin-left: auto; border: 0; background: none; color: var(--muted); font-size: 20px; line-height: 1; cursor: pointer; padding: 2px 6px; border-radius: 8px; }
+      .detail-head .x:hover { color: var(--ink); background: var(--tint); }
+      .detail h4 { margin: 0 0 6px; font-size: 12.5px; font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; }
+      .rows { display: flex; flex-direction: column; }
+      .rows .row { display: flex; justify-content: space-between; gap: 12px; padding: 8px 0; border-bottom: 1px solid var(--line); font-size: 14px; }
+      .rows .row:last-child { border-bottom: 0; }
+      .rows .row .sub { color: var(--muted); font-size: 12.5px; }
+      .rows .row b { font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; }
+      .rows .row b.neg { color: var(--ink); }
+      .rows .row b.pos { color: var(--ok); }
+      .pill { font-size: 12px; padding: 2px 10px; border-radius: 999px; background: var(--tint); color: var(--tint-ink); }
+      .pill.off { color: var(--danger); }
+      button.chip { font-family: inherit; cursor: pointer; }
+      button.chip:hover { border-color: var(--primary); }
+      button.chip:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+      button.chip[aria-expanded="true"] { background: var(--tint); border-color: var(--primary); color: var(--tint-ink); }
       .log .acc-body { padding: 0 18px 16px; max-height: 260px; overflow-y: auto; }
       .count {
         font-size: 12px; background: var(--tint); color: var(--tint-ink);
@@ -279,7 +303,9 @@
           </div>
         </section>
 
-        <div class="spacer"></div>
+        <div class="spacer" id="detailHost">
+          <section class="card detail" id="detail" hidden aria-live="polite"></section>
+        </div>
 
         <section class="card log" id="log">
           <button class="acc-toggle" onclick="toggle('log')">
@@ -405,14 +431,74 @@
           const chips = [];
           for (const c of acc.cards) {
             const blocked = c.status !== "ACTIVE";
-            chips.push(`<span class="chip"><i class="dot ${blocked ? "off" : ""}"></i>Karta ••${c.last4}: ${blocked ? "zablokowana" : "aktywna"}</span>`);
+            const on = selected && selected.kind === "card" && selected.id === c.id;
+            chips.push(`<button type="button" class="chip" data-kind="card" data-id="${esc(c.id)}" aria-expanded="${on}" aria-controls="detail"><i class="dot ${blocked ? "off" : ""}"></i>Karta ••${esc(c.last4)}: ${blocked ? "zablokowana" : "aktywna"}</button>`);
           }
           const bills = (s.unpaid_bills || []).length;
-          chips.push(`<span class="chip"><i class="dot ${bills ? "warn" : ""}"></i>Nieopłacone rachunki: ${bills}</span>`);
+          const billsOn = selected && selected.kind === "bills";
+          chips.push(`<button type="button" class="chip" data-kind="bills" aria-expanded="${!!billsOn}" aria-controls="detail"><i class="dot ${bills ? "warn" : ""}"></i>Nieopłacone rachunki: ${bills}</button>`);
           if (s.pending_operation) chips.push(`<span class="chip"><i class="dot warn"></i>Czeka na potwierdzenie: ${s.pending_operation}</span>`);
           $("chips").innerHTML = chips.join("");
         }
+        lastState = s;
+        renderDetail();
       }
+
+      // ---- szczegóły karty / rachunków (rozwijają się w wolnym miejscu lewej kolumny) ----
+      let selected = null; // {kind: "card", id} albo {kind: "bills"}
+      let lastState = null;
+      const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[ch]));
+      const amountCls = (g) => (g < 0 ? "neg" : "pos");
+
+      function renderDetail() {
+        const host = $("detailHost"), box = $("detail");
+        const acc = lastState && (lastState.accounts || [])[0];
+        let html = "";
+        if (selected && selected.kind === "card" && acc) {
+          const c = acc.cards.find((x) => x.id === selected.id);
+          if (c) {
+            const blocked = c.status !== "ACTIVE";
+            html = `<div class="detail-head"><h3>${esc(c.name)} ••${esc(c.last4)}</h3>
+                <span class="pill ${blocked ? "off" : ""}">${blocked ? "zablokowana" : "aktywna"}</span>
+                <button type="button" class="x" id="detailClose" aria-label="Zamknij szczegóły">×</button></div>
+              <div><h4>Dzienne limity</h4><div class="rows">${c.limits.map((l) =>
+                `<div class="row"><span>${esc(l.label)}</span><b>${esc(l.amount)}</b></div>`).join("")}</div></div>
+              <div><h4>Ostatnie transakcje karty</h4><div class="rows">${c.transactions.length ? c.transactions.map((t) =>
+                `<div class="row"><span>${esc(t.description)}</span><b class="${amountCls(t.amount_grosze)}">${esc(t.amount)}</b></div>`).join("")
+                : '<div class="empty">Brak transakcji tą kartą.</div>'}</div></div>`;
+          }
+        } else if (selected && selected.kind === "bills" && lastState) {
+          const bills = lastState.unpaid_bills || [];
+          const total = bills.reduce((a, b) => a + (b.amount_grosze || 0), 0);
+          html = `<div class="detail-head"><h3>Nieopłacone rachunki</h3>
+              <button type="button" class="x" id="detailClose" aria-label="Zamknij szczegóły">×</button></div>
+            <div class="rows">${bills.length ? bills.map((b) =>
+              `<div class="row"><span>${esc(b.recipient)}<br><span class="sub">termin ${esc(b.due_date)}</span></span><b>${esc(b.amount)}</b></div>`).join("")
+              : '<div class="empty">Wszystkie rachunki są opłacone.</div>'}</div>
+            ${bills.length ? `<div class="row" style="display:flex;justify-content:space-between;font-size:14px"><span class="label">Razem</span><b>${esc((total / 100).toLocaleString("pl-PL", { minimumFractionDigits: 2, maximumFractionDigits: 2 }))} zł</b></div>` : ""}`;
+        } else if (selected) {
+          selected = null; // wskazana karta już nie istnieje (np. po resecie)
+        }
+        box.innerHTML = html;
+        box.hidden = !html;
+        host.classList.toggle("open", !!html);
+        const close = $("detailClose");
+        if (close) close.onclick = () => toggleDetail(null);
+      }
+
+      function toggleDetail(next) {
+        const same = next && selected && selected.kind === next.kind && selected.id === next.id;
+        selected = same ? null : next;
+        if (lastState) renderState(lastState);
+      }
+
+      document.addEventListener("click", (e) => {
+        const chip = e.target.closest && e.target.closest("button.chip[data-kind]");
+        if (chip) toggleDetail({ kind: chip.dataset.kind, id: chip.dataset.id });
+      });
+      document.addEventListener("keydown", (e) => {
+        if (e.key === "Escape" && selected) toggleDetail(null);
+      });
 
       function renderLog(log) {
         const rows = $("logRows");
@@ -585,7 +671,7 @@
         if (data.warnings && data.warnings.length) console.warn("Ostrzeżenia:", data.warnings);
         refreshState();
         setState("speaking");
-        await playReply(data.audio_base64, () => {
+        await playTurnAudio(data, () => {
           if (speechEnd !== null && myTurn === turnId) {
             showTiming(data, Math.round(performance.now() - speechEnd));
           }
@@ -613,6 +699,24 @@
         if (!res.ok) throw new Error(data.detail || `Błąd serwera HTTP ${res.status}`);
         return data;
       }
+      // Odpowiedź przychodzi kawałkami: pierwsze zdanie od razu, resztę serwer dosyntezuje w tle,
+      // a my pobieramy kolejny kawałek, gdy poprzedni jeszcze gra.
+      async function playTurnAudio(data, onPlaying) {
+        const myTurn = turnId;
+        const next = data.audio_next;
+        const fetchChunk = (i) =>
+          apiFetch(`/api/tts-chunk/${next.job}/${i}`).then(responseJson).catch(() => null);
+        let pending = next && data.audio_base64 ? fetchChunk(1) : null;
+        await playReply(data.audio_base64, onPlaying);
+        for (let i = 1; pending && i < next.count; i++) {
+          if (state !== "speaking" || myTurn !== turnId) return;
+          const chunk = await pending;
+          pending = i + 1 < next.count ? fetchChunk(i + 1) : null;
+          if (!chunk || state !== "speaking" || myTurn !== turnId) return;
+          await playReply(chunk.audio_base64, () => {});
+        }
+      }
+
       function playReply(b64, onPlaying) {
         return new Promise((resolve) => {
           if (!b64) return resolve();

@@ -11,7 +11,10 @@ from dataclasses import dataclass
 MIN_SECONDS = 0.3
 MAX_SECONDS = 120.0  # limit API ASR
 
-_DIGIT_NAMES = ["zero", "jeden", "dwa", "trzy", "cztery", "pięć", "sześć", "siedem", "osiem", "dziewięć"]
+_DIGIT_NAMES = {
+    "pl": ["zero", "jeden", "dwa", "trzy", "cztery", "pięć", "sześć", "siedem", "osiem", "dziewięć"],
+    "en": ["zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine"],
+}
 
 
 class AudioError(ValueError):
@@ -21,11 +24,12 @@ class AudioError(ValueError):
 # ---- tekst pod syntezę mowy -----------------------------------------------------------
 
 
-def _words(n: int) -> str:
+def _words(n: int, lang: str = "pl") -> str:
     try:
         from num2words import num2words
 
-        return num2words(n, lang="pl")
+        words = num2words(n, lang=lang if lang in ("pl", "en") else "pl")
+        return words.replace(",", "")
     except Exception:  # brak biblioteki: zostają cyfry, syntezator i tak je przeczyta
         return str(n)
 
@@ -39,10 +43,16 @@ def _plural(n: int, one: str, few: str, many: str) -> str:
     return many
 
 
-def grosze_to_words(grosze: int) -> str:
-    """450050 -> 'cztery tysiące pięćset złotych pięćdziesiąt groszy'."""
+def grosze_to_words(grosze: int, lang: str = "pl") -> str:
+    """450050 -> 'cztery tysiące pięćset złotych pięćdziesiąt groszy' (lang="en": '... zlotys and fifty groszy')."""
     zl, gr = divmod(abs(int(grosze)), 100)
     parts = []
+    if lang == "en":
+        if zl or not gr:
+            parts.append(f"{_words(zl, 'en')} {'zloty' if zl == 1 else 'zlotys'}")
+        if gr:
+            parts.append(f"{_words(gr, 'en')} {'grosz' if gr == 1 else 'groszy'}")
+        return " and ".join(parts)
     if zl or not gr:
         parts.append(f"{_words(zl)} {_plural(zl, 'złoty', 'złote', 'złotych')}")
     if gr:
@@ -50,15 +60,16 @@ def grosze_to_words(grosze: int) -> str:
     return " ".join(parts)
 
 
-def digits_to_words(digits: str) -> str:
+def digits_to_words(digits: str, lang: str = "pl") -> str:
     """'8765' -> 'osiem siedem sześć pięć' (np. końcówka numeru karty)."""
-    return " ".join(_DIGIT_NAMES[int(c)] for c in digits if c.isdigit())
+    names = _DIGIT_NAMES.get(lang, _DIGIT_NAMES["pl"])
+    return " ".join(names[int(c)] for c in digits if c.isdigit())
 
 
-def clean_for_tts(text: str) -> str:
+def clean_for_tts(text: str, lang: str = "pl") -> str:
     """Usuwa znaki, które syntezator czyta źle, a pozostałe cyfry zamienia na słowa."""
     text = re.sub(r"[*_#`~>|]+", " ", text)
-    text = re.sub(r"\d+", lambda m: _words(int(m.group())), text)
+    text = re.sub(r"\d+", lambda m: _words(int(m.group()), lang), text)
     return re.sub(r"\s+", " ", text).strip()
 
 

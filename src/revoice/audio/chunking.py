@@ -31,6 +31,20 @@ def _hard_split(piece: str, max_chars: int) -> list[str]:
     return [p for p in out if p]
 
 
+def split_for_streaming(text: str, max_chars: int = 220) -> list[str]:
+    """Pierwszy fragment to samo pierwsze zdanie (najkrótsze możliwe opóźnienie do pierwszego dźwięku),
+    resztę pakujemy jak w split_sentences."""
+    text = " ".join(text.split())
+    if not text:
+        return []
+    max_chars = min(max_chars, TTS_LIMIT)
+    sentences: list[str] = []
+    for sentence in _SENTENCE_END.split(text):
+        sentences.extend(_hard_split(sentence.strip(), max_chars))
+    rest = split_sentences(" ".join(sentences[1:]), max_chars) if len(sentences) > 1 else []
+    return sentences[:1] + rest
+
+
 def split_sentences(text: str, max_chars: int = 220) -> list[str]:
     text = " ".join(text.split())
     if not text:

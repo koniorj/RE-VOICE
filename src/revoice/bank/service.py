@@ -13,7 +13,7 @@ Przed confirm() stan banku się nie zmienia. Po EXECUTED cancel() jest odrzucane
 from uuid import uuid4
 from datetime import date
 
-from .model import Customer, Account, Card, Bill, Transaction, TransactionType
+from .model import LimitType, Customer, Account, Card, Bill, Transaction, TransactionType
 class BankService:
 
     def __init__(self):
@@ -76,6 +76,29 @@ class BankService:
     def get_transactions(self, account_id):
         account = self._get_account(account_id)
         return account.transactions
+
+    def get_card_limits(self, card_id):
+        return self._get_card(card_id).get_limits()
+
+    def set_card_limit(self, card_id, limit_type, amount):
+        self._get_card(card_id).set_limit(limit_type, amount)
+
+    def get_card_transactions(self, card_id):
+        card = self._get_card(card_id)
+        return [t for t in card.account.transactions if t.card_id == card_id]
+
+    def card_payment(self, card_id, amount, description):
+        """Płatność kartą: karta aktywna, kwota w dziennym limicie kartowym, środki na koncie."""
+        card = self._get_card(card_id)
+        if not card.is_active():
+            raise ValueError("Card is not active")
+        if amount > card.get_limit(LimitType.CARD):
+            raise ValueError("Daily limit exceeded")
+        account = card.account
+        account.withdraw(amount)
+        transaction = self._create_transaction(account, -amount, description, TransactionType.WITHDRAWAL)
+        transaction.card_id = card_id
+        return transaction
 
     def deposit(self, account_id, amount):
         account = self._get_account(account_id)
@@ -180,7 +203,7 @@ class BankService:
         customer = self.customers.get(customer_id)
         if customer is None:
             raise ValueError("Customer not found")
-        return [bill for bill in self.bills.values() if not bill.is_paid()]
+        return [bill for bill in customer.get_bills() if not bill.is_paid()]
 
 
 class BankingService:

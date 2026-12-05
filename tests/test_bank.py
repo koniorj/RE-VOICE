@@ -15,8 +15,8 @@ def test_demo_bank_seed():
     customer = bank.customers[DEMO_CUSTOMER_ID]
     assert bank.get_balance(DEMO_ACCOUNT_ID) == 450_050
     assert {c.get_last_four_digits() for c in customer.get_cards()} == {"4321", "8765"}
-    assert len(customer.get_transactions()) == 2
-    assert len(bank.get_unpaid_bills(DEMO_CUSTOMER_ID)) == 2
+    assert len(customer.get_transactions()) == 7  # 2 na koncie + 5 kartowych
+    assert len(bank.get_unpaid_bills(DEMO_CUSTOMER_ID)) == 3
     assert snapshot(bank)["accounts"][0]["balance"] == "4 500,50 zł"
 
 
@@ -52,7 +52,7 @@ def test_pay_bill_changes_balance_and_history():
     assert ops.confirm().status == EXECUTED
     assert bank.get_balance(DEMO_ACCOUNT_ID) == 450_050 - 18_900
     assert bank.bills["bill-001"].is_paid()
-    assert len(bank.customers[DEMO_CUSTOMER_ID].get_transactions()) == 3
+    assert len(bank.customers[DEMO_CUSTOMER_ID].get_transactions()) == 8
 
 
 def test_failed_operation_reports_polish_error():
@@ -60,7 +60,7 @@ def test_failed_operation_reports_polish_error():
     bank.bills["bill-001"].mark_as_paid()
     ops.propose("pay_bill", "bill-001", "s", "ask", "done")
     op = ops.confirm()
-    assert op.status == FAILED and "opłacony" in op.error
+    assert op.status == FAILED and op.error == "err_bill_paid"
 
 
 def test_read_only_never_changes_bank():

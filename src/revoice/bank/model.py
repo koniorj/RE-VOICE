@@ -28,6 +28,23 @@ class TransactionType(Enum):
     TRANSFER = "TRANSFER"
     BILL_PAYMENT = "BILL_PAYMENT"
 
+class LimitType(Enum):
+    """Dzienne limity karty."""
+
+    ATM = "ATM"  # wypłaty z bankomatu
+    CARD = "CARD"  # płatności kartą
+    ONLINE = "ONLINE"  # płatności internetowe
+
+
+# Domyślne limity i dozwolone zakresy, w groszach.
+DEFAULT_LIMITS = {LimitType.ATM: 100_000, LimitType.CARD: 500_000, LimitType.ONLINE: 300_000}
+LIMIT_RANGES = {
+    LimitType.ATM: (10_000, 1_000_000),
+    LimitType.CARD: (10_000, 5_000_000),
+    LimitType.ONLINE: (10_000, 2_000_000),
+}
+
+
 class BillStatus(Enum):
     UNPAID = "UNPAID"
     PAID = "PAID"
@@ -118,11 +135,12 @@ class Account:
 
 class Card:
 
-    def __init__(self, card_id, last_four_digits, account):
+    def __init__(self, card_id, last_four_digits, account, limits=None):
         self.card_id = card_id
         self.last_four_digits = last_four_digits
         self.account = account
         self.status = CardStatus.ACTIVE
+        self.limits = {**DEFAULT_LIMITS, **(limits or {})}  # dzienne limity w groszach
 
     def is_blocked(self):
         return self.status == CardStatus.BLOCKED
@@ -149,11 +167,28 @@ class Card:
     def get_last_four_digits(self):
         return self.last_four_digits
 
+    def get_limit(self, limit_type: LimitType):
+        return self.limits[limit_type]
+
+    def get_limits(self):
+        return dict(self.limits)
+
+    def set_limit(self, limit_type: LimitType, amount: int):
+        if self.status == CardStatus.EXPIRED:
+            raise ValueError("Expired card limit cannot be changed")
+        if not isinstance(amount, int) or isinstance(amount, bool) or amount <= 0:
+            raise ValueError("Amount must be a positive integer")
+        low, high = LIMIT_RANGES[limit_type]
+        if not low <= amount <= high:
+            raise ValueError("Limit out of range")
+        self.limits[limit_type] = amount
+
 
 class Transaction:
 
-    def __init__(self, transaction_id, amount: int, description, transaction_type, status=TransactionStatus.COMPLETED):
+    def __init__(self, transaction_id, amount: int, description, transaction_type, status=TransactionStatus.COMPLETED, card_id=None):
         self.transaction_id = transaction_id
+        self.card_id = card_id  # karta użyta do transakcji (None: operacja na koncie)
         self.amount = amount
         self.description = description
         self.transaction_type = transaction_type
@@ -163,6 +198,7 @@ class Transaction:
         return {"transaction_id": self.transaction_id,
                 "amount": f"{self.amount / 100:.2f} zł",
                 "description": self.description,
+                "card_id": self.card_id,
                 "transaction_type": self.transaction_type.value,
                 "status": self.status.value}
 

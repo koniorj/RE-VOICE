@@ -9,8 +9,8 @@ from typing import Any
 OPERATION_INTENTS = [
     "get_balance",
     "get_transactions",
-    "get_atm_limit",
-    "change_atm_limit",
+    "get_limit",
+    "set_limit",
     "get_card_status",
     "block_card",
     "unblock_card",
@@ -47,14 +47,18 @@ FAQ_TOPICS = {
     "joint_account": "konto wspólne, współwłaściciel rachunku, konto z partnerem",
 }
 
-SLOT_KEYS = ["card", "new_limit_pln", "amount_pln", "recipient", "bill", "n"]
+SLOT_KEYS = ["card", "limit_type", "new_limit_pln", "amount_pln", "recipient", "bill", "n"]
+LIMIT_TYPES = ("ATM", "CARD", "ONLINE")
+
+# Stare nazwy intencji (limit wypłat z bankomatu) działają dalej jako aliasy nowych.
+_INTENT_ALIASES = {"get_atm_limit": ("get_limit", "ATM"), "change_atm_limit": ("set_limit", "ATM")}
 _INT_SLOTS = {"new_limit_pln", "n"}
 _FLOAT_SLOTS = {"amount_pln"}
 
 _LABEL_TO_INTENT = {
     "balance": "get_balance",
     "latest_transactions": "get_transactions",
-    "atm_limit": "get_atm_limit",
+    "atm_limit": "get_limit",
     "freeze": "block_card",
     "pay_bill": "pay_bill",
 }
@@ -77,13 +81,14 @@ class Nlu:
 
 
 SYSTEM_PROMPT = f"""Jesteś inteligentnym mózgiem głosowego asystenta bankowego (rodzaj żeński).
+Klient mówi po polsku lub po angielsku. Pole `reply` pisz w języku podanym w `response_language` ("pl" lub "en"); nazwy intencji, tematów i slotów zawsze zostają takie, jak poniżej.
 Tekst pochodzi z ASR (może zawierać błędy fonetyczne, np. "popłacz rachunek" = "opłać rachunek", "opać wszystko" = "opłać wszystko").
 
 Zwróć WYŁĄCZNIE obiekt JSON:
 {{"intent": "...", "topic": null, "slots": {{}}, "reply": "..."}}
 
 ### DOZWOLONE INTENCJE (`intent`):
-- get_balance, get_transactions, get_atm_limit, change_atm_limit, get_card_status, block_card, unblock_card, get_bills, pay_bill, transfer
+- get_balance, get_transactions, get_limit, set_limit, get_card_status, block_card, unblock_card, get_bills, pay_bill, transfer
 - confirm, deny, cancel_last, repeat, faq, answer_from_context, greeting, goodbye, handover, out_of_scope, unknown
 
 ### TEMATY FAQ (`topic` gdy `intent == "faq"`):
@@ -101,6 +106,7 @@ Zwróć WYŁĄCZNIE obiekt JSON:
    - Krótkie potwierdzenia (np. "dobrze", "okej") interpretuj w kontekście ostatniej wypowiedzi asystenta. Ustaw `confirm` tylko wtedy, gdy istnieje oczekująca operacja bankowa i klient jednoznacznie ją zatwierdza; w pozostałych sytuacjach odpowiedz kontekstowo albo dopytaj.
    - Jeśli klient prowadzi luźną rozmowę lub pyta o ogólne pojęcia bankowe, wybierz `answer_from_context` i odpowiedz inteligentnie w `reply`.
    - NIGDY nie pisz w `reply`, że operacja zmieniająca stan (blokada karty, przelew, zmiana limitu, opłacenie rachunku) została już wykonana — od tego jest kod banku po potwierdzeniu.
+2a. **Limity kart (`get_limit`, `set_limit`)**: karty mają dzienne limity trzech rodzajów. Slot `limit_type` ma wartość "ATM" (wypłaty z bankomatu), "CARD" (płatności kartą) albo "ONLINE" (płatności internetowe). Slot `card` to "debit" / "credit" albo cztery ostatnie cyfry. Przy `set_limit` kwotę w złotych podaj jako liczbę w `new_limit_pln` (np. "dwa tysiące" -> 2000). Pytanie o limit bez rodzaju to `get_limit` bez `limit_type`. Nie zgaduj brakujących slotów.
 3. **Opłacanie wielu rachunków (`pay_bill`)**:
    - Jeśli klient mówi "opłać wszystkie rachunki", "opłać wszystko", "zapłać oba" -> ustaw `intent: "pay_bill"`, `slots: {{"bill": "ALL"}}`.
    - Jeśli wskazuje konkretny rachunek (np. "Tauron", "prąd", "Orange", "internet") -> ustaw dopasowaną nazwę w `slots: {{"bill": "..."}}`.
@@ -118,6 +124,7 @@ def build_messages(
     history: list[dict[str, str]] | None = None,
     awaiting_summary: str | None = None,
     state: dict[str, Any] | None = None,
+    lang: str = "pl",
 ) -> list[dict[str, str]]:
     # Do 12 ostatnich pełnych wymian (24 wiadomości: klient + asystent).
     recent_history = (history or [])[-24:]
@@ -133,8 +140,7 @@ def build_messages(
         "owner": (state or {}).get("user"),
         "conversation_user_name": (state or {}).get("conversation_user_name"),
         "balance_pln": (state or {}).get("balance"),
-        "atm_limit_pln": (state or {}).get("atm_limit"),
-        "cards": (state or {}).get("cards"),
+        "cards": (state or {}).get("cards"),  # każda karta ma też dzienne limity w złotych
         "bills": (state or {}).get("bills"),
         "recent_transactions": ((state or {}).get("transactions") or [])[:5],
     }
@@ -143,6 +149,7 @@ def build_messages(
         f"### DANE KONTA KLIENTA:\n{json.dumps(safe_state, ensure_ascii=False)}\n\n"
         f"### HISTORIA ROZMOWY (do 12 ostatnich wymian; bieżąca wypowiedź jest poniżej):\n{history_block}\n\n"
         f"### STAN DIALOGU:\n"
+        f"- response_language: {lang}\n"
         f"- operacja oczekująca na potwierdzenie: {pending_summary or 'brak'}\n"
         f"- parametr, o który asystent dopytuje: {awaiting_summary or 'brak'}\n"
         f"- ostatnio wykonana operacja: {last_operation_summary or 'brak'}\n\n"
@@ -158,6 +165,9 @@ def parse_nlu(obj: dict) -> Nlu:
     if not isinstance(obj, dict):
         raise ValueError("NLU: oczekiwano obiektu JSON.")
     intent = obj.get("intent")
+    alias_type = None
+    if intent in _INTENT_ALIASES:
+        intent, alias_type = _INTENT_ALIASES[intent]
     if intent not in INTENTS:
         # Zamiast wywalać błąd lub wpadać w unknown, traktujemy jako odpowiedź kontekstową
         intent = "answer_from_context"
@@ -183,10 +193,16 @@ def parse_nlu(obj: dict) -> Nlu:
                 m = re.search(r"-?\d+(?:[.,]\d+)?", str(value).replace(" ", ""))
                 if m:
                     slots[key] = float(m.group().replace(",", "."))
+            elif key == "limit_type":
+                val = str(value).strip().upper()
+                if val in LIMIT_TYPES:
+                    slots[key] = val
             else:
                 val = str(value).strip()
                 if val:
                     slots[key] = val
+    if alias_type and "limit_type" not in slots:
+        slots["limit_type"] = alias_type
 
     reply = obj.get("reply")
     reply_str = str(reply).strip() if reply else None

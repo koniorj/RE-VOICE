@@ -8,25 +8,40 @@ from revoice.dialog.nlu import INTENTS, build_messages, from_ground_truth, parse
 
 
 def test_parse_valid_operation():
-    nlu = parse_nlu({"intent": "change_atm_limit", "topic": None, "slots": {"new_limit_pln": "2000", "x": 1}})
-    assert nlu.intent == "change_atm_limit"
-    assert nlu.slots == {"new_limit_pln": 2000}
+    nlu = parse_nlu({"intent": "set_limit", "topic": None, "slots": {"new_limit_pln": "2000", "limit_type": "atm", "x": 1}})
+    assert nlu.intent == "set_limit"
+    assert nlu.slots == {"new_limit_pln": 2000, "limit_type": "ATM"}
+
+
+def test_old_atm_intents_are_aliases_of_limit_intents():
+    nlu = parse_nlu({"intent": "change_atm_limit", "slots": {"new_limit_pln": "1500"}})
+    assert nlu.intent == "set_limit" and nlu.slots == {"new_limit_pln": 1500, "limit_type": "ATM"}
+    assert parse_nlu({"intent": "get_atm_limit"}).slots == {"limit_type": "ATM"}
+
+
+def test_invalid_limit_type_is_dropped():
+    assert "limit_type" not in parse_nlu({"intent": "get_limit", "slots": {"limit_type": "WEEKLY"}}).slots
 
 
 def test_parse_faq_requires_known_topic():
     assert parse_nlu({"intent": "faq", "topic": "abroad"}).topic == "abroad"
-    with pytest.raises(ValueError):
-        parse_nlu({"intent": "faq", "topic": "weather"})
+    # nieznany temat nie wywala dialogu: LLM odpowiada z kontekstu
+    assert parse_nlu({"intent": "faq", "topic": "weather"}).intent == "answer_from_context"
 
 
 def test_parse_drops_topic_for_non_faq():
     assert parse_nlu({"intent": "get_balance", "topic": "abroad"}).topic is None
 
 
-@pytest.mark.parametrize("bad", [{"intent": "transfer_money"}, {}, {"intent": "get_balance", "slots": "x"}])
-def test_parse_rejects_bad_shape(bad):
+@pytest.mark.parametrize("bad", [{"intent": "transfer_money"}, {}])
+def test_unknown_intent_falls_back_to_context_answer(bad):
+    assert parse_nlu(bad).intent == "answer_from_context"
+
+
+def test_parse_rejects_non_object_and_ignores_bad_slots():
     with pytest.raises(ValueError):
-        parse_nlu(bad)
+        parse_nlu("x")
+    assert parse_nlu({"intent": "get_balance", "slots": "x"}).slots == {}
 
 
 def test_extract_json_tolerates_fences_and_noise():

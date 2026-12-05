@@ -26,7 +26,7 @@ def fake_nlu(monkeypatch, intent, topic=None, slots=None):
 
 
 READ_INTENTS = [
-    ("get_balance", None), ("get_transactions", None), ("get_atm_limit", None), ("change_atm_limit", None),
+    ("get_balance", None), ("get_transactions", None), ("get_limit", None), ("get_card_status", None), ("get_bills", None),
     ("confirm", None), ("deny", None), ("cancel_last", None), ("repeat", None), ("faq", "card_issues"), ("unknown", None),
 ]
 
@@ -142,6 +142,6 @@ def test_history_keeps_last_twelve_turns_and_reaches_llm(monkeypatch):
         d.respond(f"pytanie numer {i}")
     history = seen[-1].split("### HISTORIA ROZMOWY", 1)[1].split("### STAN DIALOGU", 1)[0]
     assert len(d.history) == 12
-    assert "pytanie numer 1" not in history
+    assert "pytanie numer 1\n" not in history
     assert "pytanie numer 2" in history and "pytanie numer 13" in history
     assert "pytanie numer 14" not in history

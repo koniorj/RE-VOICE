@@ -7,17 +7,25 @@ fragmenty równolegle (najwyżej 2, limit współdzielonego API) i skleja je w j
 from __future__ import annotations
 
 import io
+import threading
 import time
 import wave
-from concurrent.futures import ThreadPoolExecutor
+from collections import OrderedDict
+from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass
 
-from ..audio.chunking import split_sentences
+from ..audio.chunking import split_for_streaming, split_sentences
 from ..audio.normalize import clean_for_tts
 from ..config import Settings, load_settings, require
 from ._http import ApiError, post_with_retry
 
 MAX_CHARS = 500
+CACHE_SIZE = 256
+
+# Wspólna pula: API pozwala na 2 równoległe żądania, więcej tylko stoi w kolejce po stronie serwera.
+_POOL = ThreadPoolExecutor(max_workers=2)
+_CACHE: OrderedDict[tuple[str, str], bytes] = OrderedDict()
+_LOCK = threading.Lock()
 
 
 @dataclass
@@ -90,16 +98,41 @@ def concat_wavs(parts: list[bytes], gap_s: float = 0.08) -> bytes:
     return out.getvalue()
 
 
-def synthesize_text(text: str, *, settings: Settings | None = None, max_workers: int = 2) -> TtsResult:
+def synth_chunk(chunk: str, lang: str | None = None, settings: Settings | None = None) -> bytes:
+    """Jeden fragment z pamięcią podręczną: powtarzalne zdania (powitanie, potwierdzenia) są natychmiast."""
+    key = (lang or "", chunk)
+    with _LOCK:
+        if key in _CACHE:
+            _CACHE.move_to_end(key)
+            return _CACHE[key]
+    wav = synthesize(chunk, settings=settings, language=lang).wav
+    with _LOCK:
+        _CACHE[key] = wav
+        while len(_CACHE) > CACHE_SIZE:
+            _CACHE.popitem(last=False)
+    return wav
+
+
+def is_cached(chunk: str, lang: str | None = None) -> bool:
+    with _LOCK:
+        return (lang or "", chunk) in _CACHE
+
+
+def start_speech(text: str, lang: str = "pl", settings: Settings | None = None) -> list[Future]:
+    """Zleca syntezę wszystkich fragmentów od razu i zwraca przyszłe wyniki w kolejności odtwarzania.
+    Pierwszy fragment to samo pierwsze zdanie, więc dźwięk startuje, zanim reszta jest gotowa."""
+    chunks = split_for_streaming(clean_for_tts(text, lang))
+    if not chunks:
+        raise ValueError("Pusty tekst do syntezy.")
+    return [_POOL.submit(synth_chunk, c, lang, settings) for c in chunks]
+
+
+def synthesize_text(text: str, *, settings: Settings | None = None, lang: str = "pl", max_workers: int = 2) -> TtsResult:
     """Czyści tekst, dzieli na fragmenty, syntezuje (równolegle) i skleja w jeden WAV."""
-    chunks = split_sentences(clean_for_tts(text))
+    chunks = split_sentences(clean_for_tts(text, lang))
     if not chunks:
         raise ValueError("Pusty tekst do syntezy.")
     t0 = time.perf_counter()
-    if len(chunks) == 1:
-        parts = [synthesize(chunks[0], settings=settings).wav]
-    else:
-        with ThreadPoolExecutor(max_workers=max_workers) as pool:
-            parts = [r.wav for r in pool.map(lambda c: synthesize(c, settings=settings), chunks)]
-    wav = concat_wavs(parts)
+    futures = [_POOL.submit(synth_chunk, c, lang, settings) for c in chunks]
+    wav = concat_wavs([f.result() for f in futures])
     return TtsResult(wav=wav, duration_s=wav_duration_s(wav), latency_s=time.perf_counter() - t0)

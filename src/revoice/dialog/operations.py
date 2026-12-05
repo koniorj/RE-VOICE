@@ -8,17 +8,22 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+from ..bank.model import LimitType
+
 PENDING, EXECUTED, CANCELLED, FAILED = "PENDING", "EXECUTED", "CANCELLED", "FAILED"
-KINDS = ("block_card", "unblock_card", "pay_bill")
+KINDS = ("block_card", "unblock_card", "pay_bill", "pay_all_bills", "set_limit")
 PENDING_TTL = 3  # tyle kolejnych tur bez odpowiedzi tak/nie, po czym propozycja wygasa
 
+# Wyjątki banku -> klucze komunikatów w dialog/i18n.py (tłumaczone na język rozmowy).
 _ERRORS = {
-    "Insufficient funds": "Brakuje środków na koncie.",
-    "Bill already paid": "Ten rachunek jest już opłacony.",
-    "Card is already blocked": "Stan karty już się zmienił.",
-    "Expired card cannot be blocked": "Ta karta wygasła.",
-    "Expired card cannot be unblocked": "Ta karta wygasła.",
-    "Account is not active": "Konto nie jest aktywne.",
+    "Insufficient funds": "err_funds",
+    "Bill already paid": "err_bill_paid",
+    "Card is already blocked": "err_state",
+    "Expired card cannot be blocked": "err_expired",
+    "Expired card cannot be unblocked": "err_expired",
+    "Expired card limit cannot be changed": "err_expired",
+    "Limit out of range": "err_range",
+    "Account is not active": "err_account",
 }
 
 
@@ -30,8 +35,10 @@ class Operation:
     ask: str  # pytanie o potwierdzenie (do wypowiedzenia)
     done: str  # komunikat po wykonaniu (do wypowiedzenia)
     status: str = PENDING
-    error: str | None = None
+    error: str | None = None  # klucz komunikatu z i18n
     turns_left: int = PENDING_TTL
+    payload: dict | None = None  # np. {"limit_type": "ATM", "amount": 200000}
+    previous: int | None = None  # poprzedni limit (grosze), pozwala cofnąć zmianę
 
 
 class OperationManager:
@@ -47,11 +54,11 @@ class OperationManager:
         accounts = [a for a in self.bank.customers[self.customer_id].get_accounts() if a.is_active()]
         return accounts[0] if accounts else None
 
-    def propose(self, kind: str, target_id: str, summary: str, ask: str, done: str) -> Operation:
+    def propose(self, kind: str, target_id: str, summary: str, ask: str, done: str, payload: dict | None = None) -> Operation:
         if kind not in KINDS:
             raise ValueError(f"Nieznana operacja: {kind}")
         self.cancel()
-        self.pending = Operation(kind, target_id, summary, ask, done)
+        self.pending = Operation(kind, target_id, summary, ask, done, payload=payload)
         return self.pending
 
     def cancel(self) -> Operation | None:
@@ -73,13 +80,13 @@ class OperationManager:
         if op is None:
             return None
         if self.read_only:
-            op.status, op.error = FAILED, "Tryb tylko do odczytu: niczego nie zmieniam w banku."
+            op.status, op.error = FAILED, "err_readonly"
         else:
             try:
                 self._execute(op)
                 op.status = EXECUTED
             except ValueError as exc:
-                op.status, op.error = FAILED, _ERRORS.get(str(exc), "Operacja się nie powiodła.")
+                op.status, op.error = FAILED, _ERRORS.get(str(exc), "err_generic")
         self.last = op
         return op
 
@@ -93,6 +100,15 @@ class OperationManager:
             if account is None:
                 raise ValueError("Account is not active")
             self.bank.pay_bill(account.account_id, op.target_id)
+        elif op.kind == "pay_all_bills":
+            account = self.account
+            if account is None:
+                raise ValueError("Account is not active")
+            self.bank.pay_all_bills(account.account_id, self.customer_id)
+        elif op.kind == "set_limit":
+            limit_type = LimitType(op.payload["limit_type"])
+            op.previous = self.bank.get_card_limits(op.target_id)[limit_type]
+            self.bank.set_card_limit(op.target_id, limit_type, op.payload["amount"])
 
     def last_summary(self) -> str | None:
         return f"{self.last.summary} ({self.last.status})" if self.last else None
