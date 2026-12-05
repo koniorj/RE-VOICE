@@ -1,5 +1,6 @@
 import asyncio
 import base64
+import os
 import logging
 import time
 from pathlib import Path
@@ -12,19 +13,29 @@ from pydantic import BaseModel
 from .audio.normalize import AudioError, ensure_wav16k
 from .clients import asr as asr_client
 from .clients import tts as tts_client
-from .dialog.manager import DialogManager
-from .bank.service import BankingService
+from .bank.demo import DEMO_CUSTOMER_ID, create_demo_bank, snapshot
+from .dialog.demo_dialog import DemoDialog
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
 log = logging.getLogger("revoice")
 
 app = FastAPI(title="RE:VOICE Banking Assistant")
 
-bank = BankingService()
+# Bank to klasy z src/revoice/bank (BankService). Klient demo powstaje w bank/demo.py.
+# BANK_READ_ONLY=1 w .env: asystent rozumie polecenia, ale po "tak" niczego nie zmienia w banku.
+READ_ONLY = os.getenv("BANK_READ_ONLY", "").lower() in ("1", "true", "yes")
+
+bank = create_demo_bank()
+dialog = DemoDialog(bank, DEMO_CUSTOMER_ID, read_only=READ_ONLY)
 chat_history = []
 
-dialog = DialogManager(bank)
-chat_history.append({"role": "assistant", "content": dialog.initial_greeting()})
+
+def current_state() -> dict:
+    state = snapshot(bank, DEMO_CUSTOMER_ID)
+    pending, last = dialog.ops.pending, dialog.ops.last
+    state["pending_operation"] = pending.summary if pending else None
+    state["last_operation"] = f"{last.summary}: {last.status}" if last else None
+    return state
 
 
 class TextTurnRequest(BaseModel):
@@ -39,16 +50,16 @@ def health():
 
 @app.get("/api/state")
 def get_state():
-    return {"state": bank.snapshot(), "history": chat_history}
+    return {"state": current_state(), "history": chat_history}
 
 
 @app.post("/api/reset")
 def reset_state():
-    global chat_history
-    bank.reset()
-    dialog.reset()
-    chat_history = [{"role": "assistant", "content": dialog.initial_greeting()}]
-    return {"status": "reset_ok", "state": bank.snapshot()}
+    global bank, dialog, chat_history
+    bank = create_demo_bank()
+    dialog = DemoDialog(bank, DEMO_CUSTOMER_ID, read_only=READ_ONLY)
+    chat_history = []
+    return {"status": "reset_ok", "state": current_state()}
 
 
 def _ms(t0: float) -> int:
@@ -79,7 +90,7 @@ def _finish(transcript: str, reply: str, intent: str, speak: bool, timings: dict
         "transcript": transcript,
         "reply": reply,
         "audio_base64": audio_b64,
-        "state": bank.snapshot(),
+        "state": current_state(),
         "latency_ms": _ms(t0),
         "timings": timings,
         "intent": intent,
@@ -89,7 +100,7 @@ def _finish(transcript: str, reply: str, intent: str, speak: bool, timings: dict
 
 
 def _reply_turn(transcript: str, speak: bool, timings: dict, warnings: list, t0: float):
-    result = dialog.respond(transcript, bank.snapshot())
+    result = dialog.respond(transcript)
     timings["llm_ms"] = result.llm_ms
     if result.note:
         warnings.append(f"LLM: {result.note}")
