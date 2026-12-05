@@ -11,6 +11,7 @@ from .service import BankService
 DEMO_CUSTOMER_ID = "4502001984"
 DEMO_ACCOUNT_ID = "61 1090 1014 0000 0712 1981 2874"
 
+
 def format_pln(grosze: int) -> str:
     sign = "-" if grosze < 0 else ""
     zl, gr = divmod(abs(grosze), 100)
@@ -24,6 +25,8 @@ def create_demo_bank() -> BankService:
     account = Account(DEMO_ACCOUNT_ID, balance=450_050)
     bank.add_account(DEMO_CUSTOMER_ID, account)
 
+    bank.add_card(Card("debit-4321","4321", account, CardType.DEBET))
+    bank.add_card(Card("credit-8765", "8765", account, CardType.CREDIT, credit_limit=1_000_000))
     bank.add_card(Card("debit-4321", "4321", account, card_type=CardType.DEBET))
     bank.add_card(Card("credit-8765", "8765", account, card_type=CardType.CREDIT, credit_limit=1_000_000))
 
@@ -63,9 +66,12 @@ def _card_view(bank: BankService, card) -> dict:
     return {
         "id": card.card_id,
         "type": card.card_type.value,
-        "name": CARD_NAMES.get("debit" if card.card_type == CardType.DEBET else "credit", "Karta"),
+        "name": card.card_type.label,
         "last4": card.get_last_four_digits(),
         "status": card.status.value,
+        "credit_limit": format_pln(card.credit_limit),
+        "credit_used": format_pln(card.credit_used),
+        "available_credit": format_pln(card.get_available_credit()),
         "limits": [
             {"type": t.value, "label": LIMIT_LABELS[t], "amount": format_pln(v), "amount_grosze": v}
             for t, v in card.get_limits().items()
