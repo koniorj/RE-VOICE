@@ -19,6 +19,7 @@ from .clients import tts as tts_client
 from .bank.demo import DEMO_CUSTOMER_ID, create_demo_bank, snapshot
 from .dialog.demo_dialog import DemoDialog
 from .dialog.i18n import msg
+from .dialog.operations import MAX_PIN_ATTEMPTS
 from .dialog.responses import greeting
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
@@ -41,7 +42,18 @@ def current_state() -> dict:
     pending, last = dialog.ops.pending, dialog.ops.last
     state["pending_operation"] = pending.summary if pending else None
     state["last_operation"] = f"{last.summary}: {last.status}" if last else None
+    # Operacja czeka na PIN: UI pokazuje okienko (PIN wpisuje się ręcznie, nigdy nie trafia do LLM ani do logów).
+    state["pin_required"] = (
+        {"summary": pending.summary, "attempts_left": MAX_PIN_ATTEMPTS - dialog.ops.pin_failures}
+        if pending and pending.needs_pin
+        else None
+    )
     return state
+
+
+class PinRequest(BaseModel):
+    pin: str = ""
+    cancel: bool = False
 
 
 class TextTurnRequest(BaseModel):
@@ -221,6 +233,26 @@ def _process_audio(audio_bytes: bytes) -> dict:
 async def turn_text(req: TextTurnRequest):
     """Endpoint do szybkiego testowania dialogu bez użycia mikrofonu."""
     return await asyncio.to_thread(_process_text, req.text, req.speak)
+
+
+@app.post("/api/pin")
+async def submit_pin(req: PinRequest):
+    """Zatwierdzenie oczekującej operacji kodem PIN (albo jej anulowanie). PIN nie jest logowany ani zapisywany."""
+    return await asyncio.to_thread(_process_pin, req)
+
+
+def _process_pin(req: PinRequest) -> dict:
+    t0 = time.perf_counter()
+    if req.cancel:
+        result = dialog.cancel_pending()
+    elif not re.fullmatch(r"\d{4}", req.pin or ""):
+        raise HTTPException(status_code=422, detail="PIN musi składać się z 4 cyfr.")
+    else:
+        result = dialog.submit_pin(req.pin)
+    # Błędny PIN nie jest czytany na głos (tylko komunikat w oknie i na czacie); reszta jak zwykła tura.
+    out = _finish("", result.reply, result.intent, result.intent != "pin_wrong", {}, [], t0, lang=result.lang)
+    out["pin_ok"] = result.intent == "pin_ok"
+    return out
 
 
 @app.post("/api/turn-audio")

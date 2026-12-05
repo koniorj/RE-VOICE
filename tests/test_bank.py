@@ -49,7 +49,8 @@ def test_cancel_leaves_card_active():
 def test_pay_bill_changes_balance_and_history():
     bank, ops = _ops()
     ops.propose("pay_bill", "bill-001", "s", "ask", "done")
-    assert ops.confirm().status == EXECUTED
+    assert ops.confirm() is None and ops.pending is not None  # bez PIN-u nic się nie dzieje
+    assert ops.confirm(pin_verified=True).status == EXECUTED
     assert bank.get_balance(DEMO_ACCOUNT_ID) == 450_050 - 18_900
     assert bank.bills["bill-001"].is_paid()
     assert len(bank.customers[DEMO_CUSTOMER_ID].get_transactions()) == 8
@@ -59,7 +60,7 @@ def test_failed_operation_reports_polish_error():
     bank, ops = _ops()
     bank.bills["bill-001"].mark_as_paid()
     ops.propose("pay_bill", "bill-001", "s", "ask", "done")
-    op = ops.confirm()
+    op = ops.confirm(pin_verified=True)
     assert op.status == FAILED and op.error == "err_bill_paid"
 
 

@@ -104,3 +104,32 @@ def test_operation_log_records_turns_and_resets(monkeypatch):
     assert len(log) == 1 and log[0]["function"] == "get_balance" and "złotych" in log[0]["result"]
     c.post("/api/reset")
     assert c.get("/api/state").json()["log"] == []
+
+
+def test_pin_endpoint_flow(monkeypatch):
+    monkeypatch.setattr(tts_client, "synth_chunk", lambda c, lang=None, settings=None: _wav(0.3))
+    c = TestClient(server.app)
+    c.post("/api/reset")
+    bill = [b for b in server.bank.bills.values() if not b.is_paid()][0]
+    card = server.dialog.customer.get_cards()[0]
+    server.dialog._propose_bill(bill, card)
+    assert server.current_state()["pin_required"]["attempts_left"] == 3
+
+    assert c.post("/api/pin", json={"pin": "12"}).status_code == 422  # tylko 4 cyfry
+    r = c.post("/api/pin", json={"pin": "0000"}).json()
+    assert not r["pin_ok"] and r["audio_base64"] is None and r["state"]["pin_required"]["attempts_left"] == 2
+    assert not bill.is_paid()
+
+    r = c.post("/api/pin", json={"pin": "1234"}).json()
+    assert r["pin_ok"] and r["state"]["pin_required"] is None and bill.is_paid()
+    assert "0000" not in str(server.chat_history) and "1234" not in str(server.operation_log)
+
+
+def test_pin_cancel(monkeypatch):
+    monkeypatch.setattr(tts_client, "synth_chunk", lambda c, lang=None, settings=None: _wav(0.3))
+    c = TestClient(server.app)
+    c.post("/api/reset")
+    bill = [b for b in server.bank.bills.values() if not b.is_paid()][0]
+    server.dialog._propose_bill(bill, server.dialog.customer.get_cards()[0])
+    r = c.post("/api/pin", json={"cancel": True}).json()
+    assert r["state"]["pin_required"] is None and not bill.is_paid()

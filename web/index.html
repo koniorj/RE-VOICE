@@ -55,6 +55,41 @@
       @media (prefers-reduced-motion: no-preference) {
         * { transition: background-color 0.2s, color 0.2s, border-color 0.2s; }
       }
+      /* ===== Okienko PIN (modal na środku ekranu) ===== */
+      .pin-overlay {
+        position: fixed; inset: 0; z-index: 100; display: flex; align-items: center; justify-content: center;
+        background: rgba(20, 8, 30, 0.55); backdrop-filter: blur(3px); padding: 16px;
+      }
+      .pin-overlay[hidden] { display: none; }
+      .pin-box {
+        width: min(340px, 100%); background: var(--surface); color: var(--ink); border: 1px solid var(--line);
+        border-radius: calc(var(--radius) + 4px); padding: 24px 22px 18px; text-align: center;
+        box-shadow: 0 24px 60px rgba(0, 0, 0, 0.35); outline: none;
+      }
+      .pin-box h2 { margin: 0 0 6px; font-size: 18px; }
+      .pin-sum { margin: 0 0 16px; font-size: 14px; color: var(--muted); line-height: 1.4; }
+      .pin-dots { display: flex; justify-content: center; gap: 14px; margin: 4px 0 8px; }
+      .pin-dots i {
+        width: 14px; height: 14px; border-radius: 50%; border: 2px solid var(--primary); background: transparent;
+        transition: background-color 0.12s, transform 0.12s;
+      }
+      .pin-dots i.on { background: var(--primary); transform: scale(1.1); }
+      .pin-dots.shake { animation: pinShake 0.35s; }
+      @keyframes pinShake { 20%, 60% { transform: translateX(-7px); } 40%, 80% { transform: translateX(7px); } }
+      .pin-err { min-height: 20px; margin-bottom: 8px; font-size: 13px; color: var(--danger); }
+      .pin-pad { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin-bottom: 12px; }
+      .pin-pad button {
+        height: 52px; border-radius: 14px; border: 1px solid var(--line); background: var(--bg); color: var(--ink);
+        font: inherit; font-size: 20px; font-weight: 600; cursor: pointer;
+      }
+      .pin-pad button:hover:not(:disabled) { background: var(--tint); }
+      .pin-pad button:active:not(:disabled) { transform: scale(0.96); }
+      .pin-pad button:disabled { opacity: 0.5; cursor: default; }
+      .pin-pad button.ok { background: var(--primary); color: var(--on-primary); border-color: var(--primary); }
+      .pin-pad button.ok:disabled { opacity: 0.4; }
+      .pin-cancel { background: none; border: 0; color: var(--muted); font: inherit; font-size: 14px; cursor: pointer; padding: 6px 12px; }
+      .pin-cancel:hover { color: var(--ink); text-decoration: underline; }
+      .pin-note { margin: 10px 0 0; font-size: 12px; color: var(--muted); }
       * { scrollbar-color: var(--line) transparent; }
       ::-webkit-scrollbar { width: 10px; height: 10px; }
       ::-webkit-scrollbar-track { background: transparent; }
@@ -368,6 +403,25 @@
       </aside>
     </div>
 
+    <div class="pin-overlay" id="pinOverlay" hidden>
+      <div class="pin-box" id="pinBox" role="dialog" aria-modal="true" aria-labelledby="pinTitle" tabindex="-1">
+        <h2 id="pinTitle">Potwierdź operację PIN-em</h2>
+        <p class="pin-sum" id="pinSummary"></p>
+        <div class="pin-dots" id="pinDots" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
+        <div class="pin-err" id="pinErr" role="alert"></div>
+        <div class="pin-pad" id="pinPad">
+          <button type="button" data-d="1">1</button><button type="button" data-d="2">2</button><button type="button" data-d="3">3</button>
+          <button type="button" data-d="4">4</button><button type="button" data-d="5">5</button><button type="button" data-d="6">6</button>
+          <button type="button" data-d="7">7</button><button type="button" data-d="8">8</button><button type="button" data-d="9">9</button>
+          <button type="button" id="pinBack" aria-label="Usuń cyfrę">⌫</button>
+          <button type="button" data-d="0">0</button>
+          <button type="button" id="pinOk" class="ok" aria-label="Zatwierdź" disabled>OK</button>
+        </div>
+        <button type="button" class="pin-cancel" id="pinCancel">Anuluj</button>
+        <p class="pin-note">PIN wpisz na klawiaturze, nie podawaj go głosem. Demo: 1234.</p>
+      </div>
+    </div>
+
     <script>
       const $ = (id) => document.getElementById(id);
       const toggle = (id) => $(id).classList.toggle("open");
@@ -468,6 +522,7 @@
       const fmtPln = (g) => (g / 100).toLocaleString("pl-PL", { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + " PLN";
 
       function renderState(s) {
+        syncPin(s.pin_required);
         $("name").textContent = (s.customer || "").split(" ")[0] || "";
         const acc = (s.accounts || [])[0];
         if (acc) {
@@ -896,6 +951,122 @@
           addMsg("bot", "Błąd: " + err.message);
         }
       }
+
+      // ---- okienko PIN: pokazuje się, gdy serwer zgłasza state.pin_required (płatność, zmiana limitu) ----
+      let pinVal = "", pinBusy = false, pinOpen = false;
+
+      function paintPin() {
+        [...$("pinDots").children].forEach((d, i) => d.classList.toggle("on", i < pinVal.length));
+        $("pinOk").disabled = pinBusy || pinVal.length !== 4;
+        $("pinPad").querySelectorAll("button[data-d]").forEach((b) => (b.disabled = pinBusy));
+      }
+
+      function syncPin(req) {
+        if (req) {
+          const text = req.summary || "";
+          $("pinSummary").textContent = text.charAt(0).toUpperCase() + text.slice(1) + ".";
+          if (!pinOpen) {
+            pinOpen = true;
+            pinVal = "";
+            $("pinErr").textContent = "";
+            $("pinOverlay").hidden = false;
+            if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
+            $("pinBox").focus();
+          }
+          paintPin();
+        } else if (pinOpen) {
+          pinOpen = false;
+          pinVal = "";
+          pinBusy = false;
+          $("pinOverlay").hidden = true;
+        }
+      }
+
+      function pinDigit(d) {
+        if (pinBusy || pinVal.length >= 4) return;
+        pinVal += d;
+        $("pinErr").textContent = "";
+        paintPin();
+        if (pinVal.length === 4) submitPin();
+      }
+
+      function pinBackspace() {
+        if (pinBusy) return;
+        pinVal = pinVal.slice(0, -1);
+        paintPin();
+      }
+
+      async function submitPin() {
+        if (pinBusy || pinVal.length !== 4) return;
+        pinBusy = true;
+        paintPin();
+        try {
+          stopEverything();
+          const res = await apiFetch("/api/pin", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ pin: pinVal }),
+          });
+          const data = await responseJson(res);
+          pinVal = "";
+          pinBusy = false;
+          if (data.state && data.state.pin_required) {
+            $("pinErr").textContent = data.reply; // błędny PIN: okno zostaje otwarte
+            $("pinDots").classList.remove("shake");
+            void $("pinDots").offsetWidth;
+            $("pinDots").classList.add("shake");
+            paintPin();
+            addMsg("bot", data.reply);
+            return;
+          }
+          syncPin(null);
+          await handleTurn(data, false);
+        } catch (err) {
+          pinVal = "";
+          pinBusy = false;
+          $("pinErr").textContent = err.message;
+          paintPin();
+        }
+      }
+
+      async function cancelPin() {
+        if (pinBusy) return;
+        pinBusy = true;
+        try {
+          stopEverything();
+          const res = await apiFetch("/api/pin", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ cancel: true }),
+          });
+          const data = await responseJson(res);
+          syncPin(null);
+          await handleTurn(data, false);
+        } catch (err) {
+          pinBusy = false;
+          $("pinErr").textContent = err.message;
+          paintPin();
+        }
+      }
+
+      $("pinPad").addEventListener("click", (e) => {
+        const b = e.target.closest("button[data-d]");
+        if (b) pinDigit(b.dataset.d);
+      });
+      $("pinBack").onclick = pinBackspace;
+      $("pinOk").onclick = submitPin;
+      $("pinCancel").onclick = cancelPin;
+      // klawiatura fizyczna; faza przechwytywania, żeby cyfry nie trafiały do pola tekstowego
+      document.addEventListener("keydown", (e) => {
+        if (!pinOpen) return;
+        if (/^[0-9]$/.test(e.key)) pinDigit(e.key);
+        else if (e.key === "Backspace") pinBackspace();
+        else if (e.key === "Enter") submitPin();
+        else if (e.key === "Escape") cancelPin();
+        else if (e.key !== "Tab") return;
+        e.preventDefault();
+        e.stopPropagation();
+      }, true);
 
       // ---- zdarzenia ----
       $("txtInput").addEventListener("input", updateAction);

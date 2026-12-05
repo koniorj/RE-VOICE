@@ -12,6 +12,8 @@ from ..bank.model import LimitType
 
 PENDING, EXECUTED, CANCELLED, FAILED = "PENDING", "EXECUTED", "CANCELLED", "FAILED"
 KINDS = ("block_card", "unblock_card", "pay_bill", "pay_all_bills", "set_limit")
+PIN_KINDS = frozenset({"pay_bill", "pay_all_bills", "set_limit"})  # operacje wymagające PIN-u
+MAX_PIN_ATTEMPTS = 3
 PENDING_TTL = 3  # tyle kolejnych tur bez odpowiedzi tak/nie, po czym propozycja wygasa
 
 # Wyjątki banku -> klucze komunikatów w dialog/i18n.py (tłumaczone na język rozmowy).
@@ -40,6 +42,10 @@ class Operation:
     payload: dict | None = None  # np. {"limit_type": "ATM", "amount": 200000}
     previous: int | None = None  # poprzedni limit (grosze), pozwala cofnąć zmianę
 
+    @property
+    def needs_pin(self) -> bool:
+        return self.kind in PIN_KINDS
+
 
 class OperationManager:
     def __init__(self, bank, customer_id: str, read_only: bool = False) -> None:
@@ -48,6 +54,7 @@ class OperationManager:
         self.read_only = read_only
         self.pending: Operation | None = None
         self.last: Operation | None = None
+        self.pin_failures = 0
 
     @property
     def account(self):
@@ -58,6 +65,7 @@ class OperationManager:
         if kind not in KINDS:
             raise ValueError(f"Nieznana operacja: {kind}")
         self.cancel()
+        self.pin_failures = 0
         self.pending = Operation(kind, target_id, summary, ask, done, payload=payload)
         return self.pending
 
@@ -75,7 +83,10 @@ class OperationManager:
             if self.pending.turns_left <= 0:
                 self.cancel()
 
-    def confirm(self) -> Operation | None:
+    def confirm(self, pin_verified: bool = False) -> Operation | None:
+        """Wykonuje oczekującą operację. Operacje z PIN-em (PIN_KINDS) wymagają pin_verified=True."""
+        if self.pending is not None and self.pending.needs_pin and not pin_verified:
+            return None
         op, self.pending = self.pending, None
         if op is None:
             return None

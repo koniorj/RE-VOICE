@@ -2,7 +2,7 @@
 
 from enum import Enum
 
-from src.revoice.bank.encoding import hash_pin, check_pin
+from .encoding import hash_pin, check_pin
 
 
 class CardStatus(Enum):

@@ -21,7 +21,7 @@ from ..config import ConfigError
 from .i18n import msg
 from .lang import detect_lang
 from .nlu import FAQ_TOPICS, Nlu, build_messages, parse_nlu
-from .operations import EXECUTED, Operation, OperationManager
+from .operations import EXECUTED, MAX_PIN_ATTEMPTS, Operation, OperationManager
 
 HISTORY_TURNS = 12  # tyle ostatnich par pytanie-odpowiedź widzi LLM
 
@@ -54,6 +54,14 @@ _UNSAFE_REPLY = re.compile(
     r"|has been blocked|i have blocked|i blocked|i paid|has been paid|i changed the limit|limit has been changed)\b",
     re.I,
 )
+
+
+def _pln(grosze: int) -> str:
+    zl, gr = divmod(grosze, 100)
+    return f"{zl:,}".replace(",", " ") + f",{gr:02d} zł"
+
+
+_YES_NO_PROMPT = re.compile(r"\s*(?:Powiedz tak lub nie\.|Say yes or no\.)\s*$")
 
 
 @dataclass
@@ -614,7 +622,7 @@ class DemoDialog:
             msg(L, "done_limit", label=label, card=p["gen"], new=new_w),
             payload={"limit_type": limit_type.value, "amount": amount},
         )
-        return self.ops.pending.ask
+        return self._pending_ask()
 
     # ---- operacje dwufazowe ------------------------------------------------------------
 
@@ -652,7 +660,7 @@ class DemoDialog:
                 return msg(L, "expired_unblock")
             self.ops.propose(intent, card.card_id, f"odblokowanie {p['summary']}",
                              msg(L, "ask_unblock", card=p["acc"]), msg(L, "done_unblock", card=p["cap"]))
-        return self.ops.pending.ask
+        return self._pending_ask()
 
     def _ask_bill_card(self, bill_or_bills) -> str:
         bills = bill_or_bills if isinstance(bill_or_bills, list) else [bill_or_bills]
@@ -674,12 +682,12 @@ class DemoDialog:
             return msg(L, "no_credit_bill")
         amount = grosze_to_words(bill.amount, L)
         self.ops.propose(
-            "pay_bill", bill.bill_id, f"opłacenie rachunku {bill.recipient}",
+            "pay_bill", bill.bill_id, f"opłacenie rachunku {bill.recipient} na kwotę {_pln(bill.amount)}",
             msg(L, "ask_pay_by_card", recipient=bill.recipient, amount=amount, card=_card_phrases(card, L)["gen"]),
             msg(L, "done_pay", recipient=bill.recipient, amount=amount),
             payload={"card_id": card.card_id},
         )
-        return self.ops.pending.ask
+        return self._pending_ask()
 
     def _propose_all_bills(self, bills, card) -> str:
         L = self.lang
@@ -693,19 +701,49 @@ class DemoDialog:
             return msg(L, "no_credit_bill")
         amount = grosze_to_words(total, L)
         self.ops.propose(
-            "pay_all_bills", "ALL", "opłacenie wszystkich nieopłaconych rachunków",
+            "pay_all_bills", "ALL", f"opłacenie wszystkich nieopłaconych rachunków ({len(bills)}) na kwotę {_pln(total)}",
             msg(L, "ask_pay_all_by_card", count=len(bills), amount=amount, card=_card_phrases(card, L)["gen"]),
             msg(L, "done_pay_all", amount=amount),
             payload={"card_id": card.card_id},
         )
-        return self.ops.pending.ask
+        return self._pending_ask()
 
-    def _confirm(self) -> str:
+    def _pending_ask(self) -> str:
+        """Pytanie o potwierdzenie. Operacje z PIN-em zatwierdza się w oknie, nie słowem "tak"."""
+        op = self.ops.pending
+        if op.needs_pin:
+            op.ask = _YES_NO_PROMPT.sub("", op.ask).rstrip() + " " + msg(self.lang, "pin_hint")
+        return op.ask
+
+    def _confirm(self, pin_verified: bool = False) -> str:
         L = self.lang
-        op = self.ops.confirm()
+        if self.ops.pending is not None and self.ops.pending.needs_pin and not pin_verified:
+            return msg(L, "pin_needed")  # samo "tak" nie wystarcza, PIN wpisuje się w oknie
+        op = self.ops.confirm(pin_verified=pin_verified)
         if op is None:
             return msg(L, "confirm_none")
         return op.done if op.status == EXECUTED else f"{msg(L, 'fail')} {msg(L, op.error or 'err_generic')}"
+
+    def submit_pin(self, pin: str) -> DialogResult:
+        """Weryfikuje PIN klienta (bcrypt w Customer.verify_pin) i dopiero wtedy wykonuje operację.
+
+        PIN nie przechodzi przez LLM, historię rozmowy ani logi. Po MAX_PIN_ATTEMPTS błędach operacja jest anulowana.
+        """
+        L = self.lang
+        op = self.ops.pending
+        if op is None or not op.needs_pin:
+            return DialogResult(msg(L, "confirm_none"), "pin_none", lang=L)
+        if self.customer.verify_pin(pin):
+            return DialogResult(self._confirm(pin_verified=True), "pin_ok", lang=L)
+        self.ops.pin_failures += 1
+        left = MAX_PIN_ATTEMPTS - self.ops.pin_failures
+        if left <= 0:
+            self.ops.cancel()
+            return DialogResult(msg(L, "pin_locked"), "pin_locked", lang=L)
+        return DialogResult(msg(L, "pin_wrong", left=left), "pin_wrong", lang=L)
+
+    def cancel_pending(self) -> DialogResult:
+        return DialogResult(self._deny(), "deny", lang=self.lang)
 
     def _deny(self) -> str:
         return msg(self.lang, "deny_done" if self.ops.cancel() else "deny_none")

@@ -92,9 +92,9 @@ def test_set_limit_collects_missing_parts_and_confirms(monkeypatch):
     assert "Którego limitu" in say("debetowa", "set_limit").reply
     assert "Jaki ma być nowy" in say("bankomat", "set_limit").reply
     r = say("2000", "set_limit").reply
-    assert ("2000" in r or "dwa tysiące złotych" in r) and "tak lub nie" in r
+    assert ("2000" in r or "dwa tysiące złotych" in r) and "PIN" in r
     assert bank.cards[DEBIT].get_limit(LimitType.ATM) == 100_000  # przed "tak" bez zmian
-    assert "Nowy dzienny limit" in say("tak").reply
+    assert "Nowy dzienny limit" in d.submit_pin("1234").reply
     assert bank.cards[DEBIT].get_limit(LimitType.ATM) == 200_000
 
 
@@ -110,10 +110,10 @@ def test_set_limit_deny_and_undo(monkeypatch):
     say("ustaw", "set_limit", slots)
     assert "Niczego nie zmieniłam" in say("nie").reply
     say("ustaw", "set_limit", slots)
-    say("tak")
+    d.submit_pin("1234")
     assert bank.cards[DEBIT].get_limit(LimitType.ONLINE) == 50_000
     assert "Czy ustawić" in say("cofnij", "cancel_last").reply
-    say("tak")
+    d.submit_pin("1234")
     assert bank.cards[DEBIT].get_limit(LimitType.ONLINE) == 300_000
 
 
@@ -134,7 +134,8 @@ def test_pay_all_bills(monkeypatch):
     bank, d, say = make(monkeypatch)
     bank.bills["bill-003"].mark_as_paid()  # zostają dwa tańsze, stać nas na oba
     assert "wszystkie rachunki" in say("opłać wszystko", "pay_bill", {"bill": "ALL"}).reply
-    say("tak")
+    assert "PIN" in say("debetowa", "pay_bill").reply
+    d.submit_pin("1234")
     assert all(b.is_paid() for b in bank.bills.values())
 
 
@@ -210,3 +211,48 @@ def test_turn_returns_first_chunk_and_rest_via_job(monkeypatch):
     nxt = c.get(f"/api/tts-chunk/{r['audio_next']['job']}/1").json()
     assert nxt["audio_base64"]
     assert c.get("/api/tts-chunk/nope/1").status_code == 404
+
+
+# ---- PIN: płatności i zmiana limitu wymagają PIN-u, odczyty nie ----
+
+def test_reads_do_not_need_pin(monkeypatch):
+    _, d, say = make(monkeypatch)
+    for text, intent in (("saldo", "get_balance"), ("rachunki", "get_bills"), ("limity", "get_limit")):
+        say(text, intent)
+        assert d.ops.pending is None
+
+
+def test_pay_requires_pin_and_wrong_pin_changes_nothing(monkeypatch):
+    bank, d, say = make(monkeypatch)
+    slots = {"card": "4321", "limit_type": "ATM", "new_limit_pln": 2000}
+    assert "PIN" in say("ustaw", "set_limit", slots).reply
+    assert d.ops.pending.needs_pin
+    assert "PIN" in say("tak").reply  # "tak" nie zastępuje PIN-u
+    assert bank.cards[DEBIT].get_limit(LimitType.ATM) == 100_000
+    r = d.submit_pin("0000")
+    assert r.intent == "pin_wrong" and "2" in r.reply and d.ops.pending is not None
+    assert bank.cards[DEBIT].get_limit(LimitType.ATM) == 100_000
+    assert d.submit_pin("1234").intent == "pin_ok"
+    assert bank.cards[DEBIT].get_limit(LimitType.ATM) == 200_000
+
+
+def test_three_wrong_pins_cancel_the_operation(monkeypatch):
+    bank, d, say = make(monkeypatch)
+    say("ustaw", "set_limit", {"card": "4321", "limit_type": "ATM", "new_limit_pln": 2000})
+    d.submit_pin("1111"); d.submit_pin("2222")
+    assert d.submit_pin("3333").intent == "pin_locked"
+    assert d.ops.pending is None and bank.cards[DEBIT].get_limit(LimitType.ATM) == 100_000
+    assert d.submit_pin("1234").intent == "pin_none"  # nie ma już czego zatwierdzać
+
+
+def test_block_card_does_not_need_pin(monkeypatch):
+    bank, d, say = make(monkeypatch)
+    say("zablokuj", "block_card", {"card": "4321"})
+    say("tak")
+    assert not bank.cards[DEBIT].is_active()
+
+
+def test_pin_hashed_in_bank():
+    from revoice.bank.demo import DEMO_CUSTOMER_ID, create_demo_bank
+    c = create_demo_bank().customers[DEMO_CUSTOMER_ID]
+    assert c.pin != "1234" and c.verify_pin("1234") and not c.verify_pin("4321")

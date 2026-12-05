@@ -94,8 +94,10 @@ def test_pay_bill_asks_which_then_pays(monkeypatch):
     fake_nlu(monkeypatch, "pay_bill")
     bank, d = make()
     assert "Który rachunek" in d.respond("zapłać rachunek").reply
-    assert "Tauron" in d.respond("ten od Taurona").reply
-    d.respond("tak")
+    assert "Którą kartą" in d.respond("ten od Taurona").reply
+    assert "PIN" in d.respond("debetową").reply
+    assert not bank.bills["bill-001"].is_paid()
+    d.submit_pin("1234")
     assert bank.bills["bill-001"].is_paid() and not bank.bills["bill-002"].is_paid()
     from revoice.bank.demo import DEMO_ACCOUNT_ID
     assert bank.get_balance(DEMO_ACCOUNT_ID) == 450_050 - 18_900
@@ -109,11 +111,13 @@ def test_bill_payment_selects_card_and_executes_only_after_confirmation(monkeypa
     assert not bank.bills["bill-001"].is_paid()
 
     second = d.respond("kredytową")
-    assert "kartą" in second.reply and "tak lub nie" in second.reply
+    assert "karty kredytowej" in second.reply and "PIN" in second.reply
     assert not bank.bills["bill-001"].is_paid()
     assert bank.cards["credit-8765"].credit_used == 0
 
-    d.respond("tak")
+    assert "PIN" in d.respond("tak").reply  # samo "tak" nie płaci
+    assert not bank.bills["bill-001"].is_paid()
+    d.submit_pin("1234")
     assert bank.bills["bill-001"].is_paid()
     assert bank.cards["credit-8765"].credit_used == 18_900
 

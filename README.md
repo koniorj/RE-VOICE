@@ -134,3 +134,7 @@ W sprawdzonym przebiegu przeszły 72 testy, 2 zostały pominięte, a 2 testy pł
 - Asystent obsługuje zdefiniowane operacje i tematy FAQ. Wykonywanie przelewów jest poza zakresem demo. Zbiór 14 nagrań sprawdza klasyfikację pojedynczych wypowiedzi, a rozmowy wieloturowe sprawdza się osobno.
 - Błędy i obciążenie zdalnych usług wpływają na trafność, dźwięk i czasy odpowiedzi. Wyniki w CSV dotyczą jednego przebiegu. Przy błędzie TTS panel może pokazać sam tekst odpowiedzi.
 - Wykrywanie mowy działa progowo w przeglądarce. Echo i hałas mogą wywołać przerwanie. Gdy użytkownik wejdzie asystentowi w słowo, panel zatrzymuje odtwarzanie i ignoruje spóźnioną odpowiedź. Żądanie już wysłane do backendu może dokończyć przetwarzanie.
+
+## Autoryzacja PIN-em
+
+Klient demo (Ewa Kowalska) ma PIN `1234`, w banku przechowywany jako hash bcrypt (`Customer.verify_pin`). PIN jest wymagany do operacji zmieniających pieniądze lub limity: opłacenie rachunku, opłacenie wszystkich rachunków i zmiana limitu karty (lista `PIN_KINDS` w `dialog/operations.py`). Po zaproponowaniu takiej operacji na środku ekranu pojawia się okienko z PIN-em, a samo „tak” jej nie wykonuje. Trzy błędne PIN-y anulują operację. Saldo, rachunki do opłacenia, limity, status kart i blokada karty działają bez PIN-u. PIN wpisuje się na klawiaturze, trafia tylko do `POST /api/pin` i nie przechodzi przez LLM, historię rozmowy ani logi.
