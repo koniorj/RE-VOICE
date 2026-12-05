@@ -57,7 +57,6 @@ RE-VOICE/
         ├── nlu.py              # Lista intencji i tematów, prompt, parser i mapowanie etykiet
         ├── operations.py       # Proponowanie, potwierdzanie, odrzucanie i cofanie operacji
         ├── i18n.py, lang.py    # Komunikaty PL/EN i rozpoznawanie języka wypowiedzi
-        ├── manager.py          # Wcześniejsza implementacja menedżera dialogu
         └── responses.py        # Szablony odpowiedzi, w tym powitanie panelu
 ```
 
@@ -75,7 +74,9 @@ RE-VOICE/
 
 ## Jak działa asystent
 
-Przeglądarka wysyła nagranie do FastAPI. ASR zamienia mowę na tekst. Backend używa reguł lub modelu językowego, by ustalić intencję, temat FAQ i parametry operacji. Dane konta i wykonanie operacji obsługuje symulowany bank. TTS zamienia odpowiedź na dźwięk. Panel może zacząć odtwarzanie po otrzymaniu pierwszego fragmentu.
+Przeglądarka wysyła nagranie do FastAPI. ASR zamienia mowę na tekst. Aktywny `DemoDialog` używa reguł i modelu językowego do ustalenia intencji oraz parametrów operacji, przechowuje do 12 ostatnich wymian i rozdziela imię rozmówcy od właściciela konta. Dane i skutki operacji pochodzą z symulowanego `BankService`. Zmiana salda lub limitu wymaga potwierdzenia kodem PIN. TTS zamienia odpowiedź na dźwięk, a panel odtwarza ją fragmentami. Po wykryciu mowy użytkownika panel zatrzymuje bieżące odtwarzanie i rozpoczyna nową turę.
+
+Przywitanie głosowe jest dostępne przez `GET /api/greeting`. W bieżącym przebiegu demo asystent przedstawia się w odpowiedzi na pierwszą wypowiedź użytkownika; nie odtwarza automatycznie powitania przed rozpoczęciem nasłuchiwania.
 
 ## API
 
@@ -99,7 +100,7 @@ Obie trasy `turn-*` zwracają `transcript`, `reply`, `intent`, `topic` (temat dl
 
 Po resecie demo prośba „Podaj saldo” powinna zwrócić **4 500,50 zł**. Prośba „Zablokuj kartę debetową” powinna rozpocząć potwierdzanie operacji. Po „Nie, anuluj” karta powinna nadal być aktywna.
 
-W zapisanym przebiegu testu nagrań **14/14** par `intent` i `topic` było zgodnych z etykietami. Poniżej pokazano wybrane wyniki z [raportu CSV](tests/wyniki_RE_VOICE_20261205_161151.csv).
+Zapisany raport z jednego przebiegu klasyfikacji zawiera **14/14** zgodnych par `intent` i `topic`. To wynik pojedynczego uruchomienia, nie gwarancja skuteczności dla innych nagrań. Wybrane wyniki znajdują się w [raporcie CSV](tests/wyniki_RE_VOICE_20261205_161151.csv).
 
 | Nagranie | Intencja | Temat FAQ | Czas serwera |
 | --- | --- | --- | ---: |
@@ -113,7 +114,7 @@ W zapisanym przebiegu testu nagrań **14/14** par `intent` i `topic` było zgodn
 1. Otwórz [localhost:8000/api/health](http://localhost:8000/api/health) i sprawdź, czy serwer zwraca `{"status":"ok"}`.
 2. Kliknij **Resetuj demo** w panelu. Zapytaj o saldo i sprawdź, czy zgadza się z panelem konta. W Swaggerze możesz też wysłać `{"text":"saldo","speak":false}` do `POST /api/turn-text`. Oczekiwany wynik zawiera `intent: "get_balance"`, `topic: null` i saldo 4 500,50 zł.
 3. Poproś o blokadę karty, odmów potwierdzenia i sprawdź status w panelu. Powtórz próbę z „Tak” i sprawdź, czy karta zmieniła status dopiero po potwierdzeniu. Próba zapisu wymaga wyłączonego trybu `BANK_READ_ONLY`.
-4. W trybie rozmowy ciągłej zacznij mówić podczas odpowiedzi głosowej. Sprawdź, czy odtwarzanie się zatrzymuje i czy asystent reaguje na nową wypowiedź.
+4. W trybie rozmowy ciągłej zacznij mówić podczas odpowiedzi głosowej. Sprawdź ręcznie, czy odtwarzanie się zatrzymuje i czy asystent reaguje na nową wypowiedź. Automatyczne testy obecnie nie uruchamiają przeglądarki ani nie weryfikują barge-in.
 
 Aby przetworzyć wszystkie 14 nagrań, wykonaj poniższe polecenia w katalogu repozytorium. Skrypt wymaga dostępu do zdalnych usług i tworzy własny stan demo w procesie Pythona.
 
@@ -132,7 +133,7 @@ $env:PYTHONPATH = "src"
 python -m pytest -q
 ```
 
-Testy scenariuszy, dialogu i banku używają kontrolowanych danych oraz mocków LLM/TTS; nie wymagają zewnętrznych usług. Ewaluacja rzeczywistego LLM jest osobna i domyślnie pomijana. Uruchom ją jawnie w PowerShellu: `$env:RUN_LLM_EVAL = "1"; python -m pytest tests/test_nlu_live.py -v` (wymaga skonfigurowanego endpointu LLM).
+Testy scenariuszy, dialogu, banku i API używają kontrolowanych danych oraz mocków LLM/TTS; nie wymagają zewnętrznych usług. Test `test_nlu_live.py` ocenia rzeczywisty LLM na transkrypcjach z ground truth i domyślnie jest pomijany. Uruchom go jawnie w PowerShellu: `$env:RUN_LLM_EVAL = "1"; python -m pytest tests/test_nlu_live.py -v` (wymaga skonfigurowanego endpointu LLM). Skrypt `scripts/eval_asr_intents.py` wykonuje osobną ewaluację ASR, NLU i odpowiedzi na 14 dostarczonych nagraniach; wymaga działających usług ASR, LLM i TTS.
 
 ## Ograniczenia
 
