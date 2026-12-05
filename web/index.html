@@ -477,7 +477,7 @@
           for (const c of acc.cards) {
             const blocked = c.status !== "ACTIVE";
             const on = selected && selected.kind === "card" && selected.id === c.id;
-            chips.push(`<button type="button" class="chip" data-kind="card" data-id="${esc(c.id)}" aria-expanded="${on}" aria-controls="detail"><i class="dot ${blocked ? "off" : ""}"></i>Karta ••${esc(c.last4)}: ${blocked ? "zablokowana" : "aktywna"}</button>`);
+            chips.push(`<button type="button" class="chip" data-kind="card" data-id="${esc(c.id)}" aria-expanded="${on}" aria-controls="detail"><i class="dot ${blocked ? "off" : ""}"></i>${esc(c.name)} ••${esc(c.last4)}: ${blocked ? "zablokowana" : "aktywna"}</button>`);
           }
           const bills = (s.unpaid_bills || []).length;
           const billsOn = selected && selected.kind === "bills";
@@ -506,8 +506,38 @@
             html = `<div class="detail-head"><h3>${esc(c.name)} ••${esc(c.last4)}</h3>
                 <span class="pill ${blocked ? "off" : ""}">${blocked ? "zablokowana" : "aktywna"}</span>
                 <button type="button" class="x" id="detailClose" aria-label="Zamknij szczegóły">×</button></div>
-              <div><h4>Dzienne limity</h4><div class="rows">${c.limits.map((l) =>
-                `<div class="row"><span>${esc(l.label)}</span><b>${esc(l.amount)}</b></div>`).join("")}</div></div>
+
+              ${c.type === "CREDIT" ? `
+                <div>
+                    <h4>Limit kredytowy</h4>
+                    <div class="rows">
+                        <div class="row">
+                            <span>Limit kredytowy</span>
+                            <b>${esc(c.credit_limit)}</b>
+                        </div>
+                        <div class="row">
+                            <span>Wykorzystany limit</span>
+                            <b>${esc(c.credit_used)}</b>
+                        </div>
+                        <div class="row">
+                            <span>Dostępny limit</span>
+                            <b>${esc(c.available_credit)}</b>
+                        </div>
+                    </div>
+                </div>
+            ` : `
+                <div>
+                    <h4>Dzienne limity</h4>
+                    <div class="rows">
+                        ${c.limits.map((l) =>
+                            `<div class="row">
+                                <span>${esc(l.label)}</span>
+                                <b>${esc(l.amount)}</b>
+                            </div>`
+                        ).join("")}
+                    </div>
+                </div>
+            `}
               <div><h4>Ostatnie transakcje karty</h4><div class="rows">${c.transactions.length ? c.transactions.map((t) =>
                 `<div class="row"><span>${esc(t.description)}</span><b class="${amountCls(t.amount_grosze)}">${esc(t.amount)}</b></div>`).join("")
                 : '<div class="empty">Brak transakcji tą kartą.</div>'}</div></div>`;

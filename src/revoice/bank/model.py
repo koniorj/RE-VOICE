@@ -12,6 +12,13 @@ class CardType(Enum):
     DEBET = "DEBET"
     CREDIT = "CREDIT"
 
+    @property
+    def label(self):
+        return {
+            CardType.DEBET: "Karta debetowa",
+            CardType.CREDIT: "Karta kredytowa"
+        }[self]
+
 class AccountStatus(Enum):
     ACTIVE = "ACTIVE"
     BLOCKED = "BLOCKED"
@@ -134,18 +141,9 @@ class Account:
 
 class Card:
 
-    def __init__(self, card_id, last_four_digits, account, limits=None, *, card_type=None, credit_limit=0):
+    def __init__(self, card_id, last_four_digits, account, card_type=None, limits=None, *, credit_limit=0):
         self.card_id = card_id
-        raw_type = card_type or str(card_id).split("-")[0]
-        if isinstance(raw_type, CardType):
-            self.card_type = raw_type
-        else:
-            normalized = str(raw_type).lower()
-            self.card_type = CardType.DEBET if normalized in {"debit", "debet", "debetowa"} else (
-                CardType.CREDIT if normalized in {"credit", "kredyt", "kredytowa"} else None
-            )
-        if self.card_type is None:
-            raise ValueError("card_type must identify a debit or credit card")
+        self.card_type = card_type
         self.last_four_digits = last_four_digits
         self.account = account
         self.status = CardStatus.ACTIVE
