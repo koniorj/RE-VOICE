@@ -5,7 +5,7 @@ Kwoty w groszach. Funkcja snapshot() robi z banku słownik do podglądu w panelu
 """
 from __future__ import annotations
 
-from .model import Account, Bill, Card, CardType, Customer, LimitType, Transaction, TransactionType
+from .model import Account, Bill, Card, Customer, LimitType, Transaction, TransactionType, CardType
 from .service import BankService
 
 DEMO_CUSTOMER_ID = "4502001984"
