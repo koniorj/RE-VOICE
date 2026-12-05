@@ -152,7 +152,7 @@ class Card:
 
 class Transaction:
 
-    def __init__(self, transaction_id, amount, description, transaction_type, status=TransactionStatus.COMPLETED):
+    def __init__(self, transaction_id, amount: int, description, transaction_type, status=TransactionStatus.COMPLETED):
         self.transaction_id = transaction_id
         self.amount = amount
         self.description = description
@@ -161,7 +161,7 @@ class Transaction:
 
     def get_details(self):
         return {"transaction_id": self.transaction_id,
-                "amount": self.amount,
+                "amount": f"{self.amount / 100:.2f} zł",
                 "description": self.description,
                 "transaction_type": self.transaction_type.value,
                 "status": self.status.value}
@@ -208,6 +208,6 @@ class Bill:
         return {"bill_id": self.bill_id,
                 "customer_id": self.customer_id,
                 "recipient": self.recipient,
-                "amount": self.amount,
+                "amount": f"{self.amount / 100:.2f} zł",
                 "due_date": self.due_date,
                 "is_paid": self.status.value}
