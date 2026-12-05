@@ -525,19 +525,18 @@
                         </div>
                     </div>
                 </div>
-            ` : `
-                <div>
-                    <h4>Dzienne limity</h4>
-                    <div class="rows">
-                        ${c.limits.map((l) =>
-                            `<div class="row">
-                                <span>${esc(l.label)}</span>
-                                <b>${esc(l.amount)}</b>
-                            </div>`
-                        ).join("")}
-                    </div>
-                </div>
-            `}
+            ` : ``}
+              <div>
+                  <h4>Dzienne limity</h4>
+                  <div class="rows">
+                      ${c.limits.map((l) =>
+                          `<div class="row">
+                              <span>${esc(l.label)}</span>
+                              <b>${esc(l.amount)}</b>
+                          </div>`
+                      ).join("")}
+                  </div>
+              </div>
               <div><h4>Ostatnie transakcje karty</h4><div class="rows">${c.transactions.length ? c.transactions.map((t) =>
                 `<div class="row"><span>${esc(t.description)}</span><b class="${amountCls(t.amount_grosze)}">${esc(t.amount)}</b></div>`).join("")
                 : '<div class="empty">Brak transakcji tą kartą.</div>'}</div></div>`;
