@@ -1,1 +1,1 @@
-![STURKTURA](image.png)
+![STURKTURA](images/image.png)
