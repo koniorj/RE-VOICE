@@ -66,7 +66,7 @@ class DialogResult:
 
 
 def _card_kind(card) -> str:
-    return card.card_type
+    return "debit" if card.card_type.value == "DEBET" else "credit"
 
 
 def _card_phrases(card, lang: str = "pl") -> dict:
