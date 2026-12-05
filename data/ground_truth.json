@@ -1,0 +1,100 @@
+[
+  {
+    "audio": "audio/voice_p_001.wav",
+    "transcript": "Dzień dobry chciałbym użyć mojej karty za granicą",
+    "intent": "abroad",
+    "duration_sec": 23.0,
+    "source_sha256": "ddbd22643c8826ba1bb95bbde4d0192a9adb335e27e48932533aacea5134b620"
+  },
+  {
+    "audio": "audio/voice_p_002.wav",
+    "transcript": "chciałbym zmienić swój adres zamieszkania",
+    "intent": "address",
+    "duration_sec": 4.523,
+    "source_sha256": "1e9dd01f514157bd59761eee73ced3130216e188412e6ddce232d81f7c96e0e6"
+  },
+  {
+    "audio": "audio/voice_p_003.wav",
+    "transcript": "Dzień dobry nie jestem w stanie zalogować się na swoje konto przez aplikację bankową",
+    "intent": "app_error",
+    "duration_sec": 10.325,
+    "source_sha256": "ef99783ee5f28f74c37d5d25c671c624403081c97f0abee320da004f38b65c60"
+  },
+  {
+    "audio": "audio/voice_p_004.wav",
+    "transcript": "urodziny do pani stoję właśnie pod bankomatem i generalnie Chciałbym się dowiedzieć jaki mam limit wypłat z bankomatu bo potrzebuję kwotę ponad 500 zł i nie wiem czy ona nie jest niższa",
+    "intent": "atm_limit",
+    "duration_sec": 20.04,
+    "source_sha256": "89e8dc4e4781b2bdb85b01cdbd2ab0f43c0eb8d88a4512fcd57d0d024788c248"
+  },
+  {
+    "audio": "audio/voice_p_005.wav",
+    "transcript": "Chciałbym zobaczyć jak jest moje saldo mojego konta i że jest taka możliwość po prostu chciałbym zobaczyć jak jest bieżące saldo",
+    "intent": "balance",
+    "duration_sec": 10.752,
+    "source_sha256": "ea17ee7ff496dac64b71da607b7f172e615934bb508c72644af07a3ba9e6ccc1"
+  },
+  {
+    "audio": "audio/voice_p_006.wav",
+    "transcript": "Dzień dobry Dzwonię w sprawie tej pożyczki dla biznesu",
+    "intent": "business_loan",
+    "duration_sec": 16.12,
+    "source_sha256": "7f1f138112c8e414305c3901575a6507e21728d780c45cca8d5448108b7536f0"
+  },
+  {
+    "audio": "audio/voice_p_007.wav",
+    "transcript": "Good morning Kasia I can't use my Credit Card. Could you help me with this problem? My payment was cancelled",
+    "intent": "card_issues",
+    "duration_sec": 10.837,
+    "source_sha256": "c21a9e2c194f5e329d22071f29ba4a99eee64bf2657144915094a13a036a9160"
+  },
+  {
+    "audio": "audio/voice_p_008.wav",
+    "transcript": "Chciałbym wpłacić we wpłatomacie gotówkę na własny kąt",
+    "intent": "cash_deposit",
+    "duration_sec": 3.715,
+    "source_sha256": "937dd870ea8666d24d897672d55928100a6ce0066ceae128843443a7f43d8468"
+  },
+  {
+    "audio": "audio/voice_p_009.wav",
+    "transcript": "Opowiedz mi o polecenie zapłaty",
+    "intent": "direct_debit",
+    "duration_sec": 3.994,
+    "source_sha256": "3f3fb21ad6e2f4f517bffc45b778a095f43a9c733805c03bcbbd77723e21a27c"
+  },
+  {
+    "audio": "audio/voice_p_010.wav",
+    "transcript": "Dzień dobry zgubiłem swoją kartę kredytową proszę o jej zablokowanie",
+    "intent": "freeze",
+    "duration_sec": 8.18,
+    "source_sha256": "00b898ffea5805292615bd2933e31e2605be6c0348b694bced6af2724b4d66c9"
+  },
+  {
+    "audio": "audio/voice_p_011.wav",
+    "transcript": "wpłacasz na wysokie kwoty",
+    "intent": "high_value_payment",
+    "duration_sec": 3.243,
+    "source_sha256": "f33bccd4bc793c84738d7f69d06dfc545aa4380d71e62b3c2c80552f793cdb03"
+  },
+  {
+    "audio": "audio/voice_p_012.wav",
+    "transcript": "Dzień dobry Chciałbym dowiedzieć się w jaki sposób założyć wspólne konto Chciałbym założyć konto z partnerem i czy będzie on miał dostęp do moich pieniędzy Czy mogę jakoś to ograniczyć jakieś funkcje między nas podzielić czy będziemy mieli nie po równo",
+    "intent": "joint_account",
+    "duration_sec": 22.941,
+    "source_sha256": "e55ffa4f67ff5fd6abf06b6ee1fc2c4295283a354fc4ee642e23cec7d437002c"
+  },
+  {
+    "audio": "audio/voice_p_013.wav",
+    "transcript": "wycieramy przyjedź po Julki Czy mogłaby mi pani pokazać moje ostatnie transakcje",
+    "intent": "latest_transactions",
+    "duration_sec": 18.2,
+    "source_sha256": "1f89cb945d9f3d597a8b02be124f39c0290f730851dc87d1637a11c639e625ca"
+  },
+  {
+    "audio": "audio/voice_p_014.wav",
+    "transcript": "Dzień dobry chciałbym opłacić rachunek z kart",
+    "intent": "pay_bill",
+    "duration_sec": 3.158,
+    "source_sha256": "576ba8e9afa9516ed04f0c6c06b746f0637ec21b7350cc0f0b5f81b543e163c9"
+  }
+]
