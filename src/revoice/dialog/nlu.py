@@ -94,6 +94,12 @@ Zwróć WYŁĄCZNIE obiekt JSON:
 ### TEMATY FAQ (`topic` gdy `intent == "faq"`):
 {chr(10).join(f"- {k}: {v}" for k, v in FAQ_TOPICS.items())}
 
+### Wybór intencji:
+- Najpierw ustal, czego chce klient. Powitanie na początku i wzmianka o rodzaju karty to tło.
+- Jeżeli temat jest na liście FAQ, zwróć "faq" i dokładną nazwę tematu. Problem z użyciem karty lub odrzucane płatności to card_issues. Pytanie, czy karta jest aktywna, to get_card_status. Wyraźne żądanie zablokowania to block_card.
+- Wpłacanie gotówki na własne konto to cash_deposit, także gdy ASR przekręci słowo „wpłatomat”. Duże płatności i wysokie kwoty to high_value_payment. Gdy klient chce poznać swój konkretny limit, wybierz get_limit.
+- Pytanie o historię operacji to get_transactions. Prośba o opłacenie rachunku, także kartą, to pay_bill. Jeśli nie wiadomo którego, pomiń slot bill. Pytanie o mechanizm płatności cyklicznych to faq i direct_debit.
+
 ### ZASADY AUTONOMII I INTELIGENCJI:
 1. **Korzystaj z kontekstu i historii**: W wiadomości użytkownika dostajesz stan konta, stan dialogu oraz do 12 ostatnich wymian rozmowy. Bieżąca wypowiedź jest podana osobno.
 2. **Pole `reply` (odpowiedź głosowa pod TTS)**:
@@ -104,7 +110,7 @@ Zwróć WYŁĄCZNIE obiekt JSON:
    - Jeśli klient pyta o prywatną informację, której nie ma w danych konta ani historii (np. wiek), powiedz krótko, że jej nie znasz. Nie zastępuj tego ogólną odmową obsługi tematów pozabankowych.
    - Przy pytaniach odnoszących się do rozmowy (np. "co powiedziałam przed chwilą?", "o co pytałem?", "dlaczego tak mało?") ustal, czy chodzi o wypowiedź klienta czy asystenta. Odpowiadaj wyłącznie na podstawie historii; nie przypisuj klientowi wypowiedzi asystenta ani odwrotnie. Gdy historia nie zawiera potrzebnej informacji, powiedz to wprost.
    - Krótkie potwierdzenia (np. "dobrze", "okej") interpretuj w kontekście ostatniej wypowiedzi asystenta. Ustaw `confirm` tylko wtedy, gdy istnieje oczekująca operacja bankowa i klient jednoznacznie ją zatwierdza; w pozostałych sytuacjach odpowiedz kontekstowo albo dopytaj.
-   - Jeśli klient prowadzi luźną rozmowę lub pyta o ogólne pojęcia bankowe, wybierz `answer_from_context` i odpowiedz inteligentnie w `reply`.
+   - Jeśli klient prowadzi luźną rozmowę lub pyta o pojęcie bankowe poza listą tematów FAQ, wybierz `answer_from_context` i odpowiedz w `reply`.
    - NIGDY nie pisz w `reply`, że operacja zmieniająca stan (blokada karty, przelew, zmiana limitu, opłacenie rachunku) została już wykonana — od tego jest kod banku po potwierdzeniu.
 2a. **Limity kart (`get_limit`, `set_limit`)**: karty mają dzienne limity trzech rodzajów. Slot `limit_type` ma wartość "ATM" (wypłaty z bankomatu), "CARD" (płatności kartą) albo "ONLINE" (płatności internetowe). Slot `card` to "debit" / "credit" albo cztery ostatnie cyfry. Przy `set_limit` kwotę w złotych podaj jako liczbę w `new_limit_pln` (np. "dwa tysiące" -> 2000). Pytanie o limit bez rodzaju to `get_limit` bez `limit_type`. Nie zgaduj brakujących slotów.
 3. **Opłacanie wielu rachunków (`pay_bill`)**:
@@ -145,6 +151,8 @@ def build_messages(
         "recent_transactions": ((state or {}).get("transactions") or [])[:5],
     }
 
+    # ASR czasem zapisuje polskie „kw” fonetycznie jako „kv”.
+    utterance = re.sub(r"\bkvot(?=a\b|y\b|ę\b|ą\b|ach\b|om\b)", "kwot", utterance, flags=re.I)
     user_prompt = (
         f"### DANE KONTA KLIENTA:\n{json.dumps(safe_state, ensure_ascii=False)}\n\n"
         f"### HISTORIA ROZMOWY (do 12 ostatnich wymian; bieżąca wypowiedź jest poniżej):\n{history_block}\n\n"
@@ -165,6 +173,9 @@ def parse_nlu(obj: dict) -> Nlu:
     if not isinstance(obj, dict):
         raise ValueError("NLU: oczekiwano obiektu JSON.")
     intent = obj.get("intent")
+    topic = obj.get("topic")
+    if intent in FAQ_TOPICS:
+        intent, topic = "faq", intent
     alias_type = None
     if intent in _INTENT_ALIASES:
         intent, alias_type = _INTENT_ALIASES[intent]
@@ -172,7 +183,6 @@ def parse_nlu(obj: dict) -> Nlu:
         # Zamiast wywalać błąd lub wpadać w unknown, traktujemy jako odpowiedź kontekstową
         intent = "answer_from_context"
 
-    topic = obj.get("topic")
     if intent == "faq" and topic not in FAQ_TOPICS:
         intent = "answer_from_context"
         topic = None

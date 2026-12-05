@@ -96,15 +96,23 @@ class OperationManager:
         elif op.kind == "unblock_card":
             self.bank.unblock_card(op.target_id)
         elif op.kind == "pay_bill":
-            account = self.account
-            if account is None:
-                raise ValueError("Account is not active")
-            self.bank.pay_bill(account.account_id, op.target_id)
+            card_id = (op.payload or {}).get("card_id")
+            if card_id:
+                self.bank.pay_bill_with_card(card_id, op.target_id)
+            else:
+                account = self.account
+                if account is None:
+                    raise ValueError("Account is not active")
+                self.bank.pay_bill(account.account_id, op.target_id)
         elif op.kind == "pay_all_bills":
-            account = self.account
-            if account is None:
-                raise ValueError("Account is not active")
-            self.bank.pay_all_bills(account.account_id, self.customer_id)
+            card_id = (op.payload or {}).get("card_id")
+            if card_id:
+                self.bank.pay_all_bills_with_card(card_id, self.customer_id)
+            else:
+                account = self.account
+                if account is None:
+                    raise ValueError("Account is not active")
+                self.bank.pay_all_bills(account.account_id, self.customer_id)
         elif op.kind == "set_limit":
             limit_type = LimitType(op.payload["limit_type"])
             op.previous = self.bank.get_card_limits(op.target_id)[limit_type]

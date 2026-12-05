@@ -2,6 +2,7 @@ import asyncio
 import base64
 import os
 import logging
+import re
 import time
 import uuid
 from datetime import datetime
@@ -12,7 +13,7 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from .audio.normalize import AudioError, ensure_wav16k
+from .audio.normalize import AudioError, ensure_wav16k, trim_quiet_edges
 from .clients import asr as asr_client
 from .clients import tts as tts_client
 from .bank.demo import DEMO_CUSTOMER_ID, create_demo_bank, snapshot
@@ -143,7 +144,7 @@ def _greeting_audio(text: str, timings: dict, warnings: list):
         return None
 
 
-def _finish(transcript: str, reply: str, intent: str, speak: bool, timings: dict, warnings: list, t0: float, model=None, lang: str = "pl"):
+def _finish(transcript: str, reply: str, intent: str, speak: bool, timings: dict, warnings: list, t0: float, model=None, lang: str = "pl", topic: str | None = None):
     if transcript:
         chat_history.append({"role": "user", "content": transcript})
     chat_history.append({"role": "assistant", "content": reply})
@@ -162,6 +163,7 @@ def _finish(transcript: str, reply: str, intent: str, speak: bool, timings: dict
         "latency_ms": _ms(t0),
         "timings": timings,
         "intent": intent,
+        "topic": topic,
         "model": model,
         "warnings": warnings,
     }
@@ -172,7 +174,7 @@ def _reply_turn(transcript: str, speak: bool, timings: dict, warnings: list, t0:
     timings["llm_ms"] = result.llm_ms
     if result.note:
         warnings.append(f"LLM: {result.note}")
-    return _finish(transcript, result.reply, result.intent, speak, timings, warnings, t0, result.model, result.lang)
+    return _finish(transcript, result.reply, result.intent, speak, timings, warnings, t0, result.model, result.lang, result.topic)
 
 
 def _process_text(text: str, speak: bool) -> dict:
@@ -194,11 +196,16 @@ def _process_audio(audio_bytes: bytes) -> dict:
     try:
         result = asr_client.transcribe(wav)  # ASR_LANGUAGE=auto: model sam rozpoznaje polski i angielski
         detected = getattr(result, "language", None)
-        if detected and detected not in ("pl", "en"):
+        loop = re.compile(r"(\w{1,4})\1{9,}", re.IGNORECASE)
+        if loop.search(result.text):
+            warnings.append("ASR: powtarzające się sylaby, ponowiono rozpoznawanie.")
+            detected = detected if detected in ("pl", "en") else dialog.lang
+            result = asr_client.transcribe(trim_quiet_edges(wav), language=detected)
+        elif detected and detected not in ("pl", "en"):
             # Krótkie polskie wypowiedzi bywają rozpoznane jako inny język; ponawiamy z polskim.
-            result = asr_client.transcribe(wav, language="pl")
+            result = asr_client.transcribe(trim_quiet_edges(wav), language="pl")
             detected = "pl"
-        transcript = result.text
+        transcript = "" if loop.search(result.text) else result.text
     except Exception as exc:  # noqa: BLE001
         warnings.append(f"ASR: {exc}")
         log.warning("ASR nie zadziałało: %s", exc)
