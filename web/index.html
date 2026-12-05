@@ -830,6 +830,9 @@
         if (data.warnings && data.warnings.length) console.warn("Ostrzeżenia:", data.warnings);
         const ttsWarn = (data.warnings || []).find((w) => w.startsWith("TTS"));
         if (!data.audio_base64 && ttsWarn) audioNote("Nie udało się wygenerować głosu. " + ttsWarn.slice(0, 160));
+        // Zaktualizuj modal PIN bezpośrednio z odpowiedzi tej tury. Osobne
+        // odpytywanie /api/state służy logowi i mogłoby opóźnić otwarcie modala.
+        if (data.state) renderState(data.state);
         refreshState();
         setState("speaking");
         if (continueListening && data.audio_base64 && $("autoListen").checked) startListening(true);
