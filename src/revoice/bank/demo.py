@@ -8,8 +8,8 @@ from __future__ import annotations
 from .model import Account, Bill, Card, Customer, LimitType, Transaction, TransactionType
 from .service import BankService
 
-DEMO_CUSTOMER_ID = "c-001"
-DEMO_ACCOUNT_ID = "acc-001"
+DEMO_CUSTOMER_ID = "4502001984"
+DEMO_ACCOUNT_ID = "45102010260000120201458932"
 
 
 def format_pln(grosze: int) -> str:
