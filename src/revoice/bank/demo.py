@@ -38,6 +38,7 @@ def create_demo_bank() -> BankService:
 
     bank.add_bill(Bill("bill-001", DEMO_CUSTOMER_ID, "Tauron Energia", 18_900, "2026-12-15"))
     bank.add_bill(Bill("bill-002", DEMO_CUSTOMER_ID, "Orange Internet", 4_999, "2026-12-20"))
+    bank.add_bill(Bill("bill-003", DEMO_CUSTOMER_ID, "Współdzielnia mieszkaniowa", 543_900, "2026-12-20"))
     return bank
 
 
