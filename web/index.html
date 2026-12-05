@@ -29,6 +29,32 @@
         overflow-x: auto;
         color: #0f0;
       }
+      #chat {
+        max-height: 320px;
+        overflow-y: auto;
+      }
+      .line {
+        margin: 6px 0;
+        padding: 8px 10px;
+        border-radius: 8px;
+      }
+      .line.user {
+        background: #263238;
+      }
+      .line.bot {
+        background: #2e2a3f;
+      }
+      .line b {
+        display: block;
+        font-size: 0.75rem;
+        opacity: 0.7;
+        margin-bottom: 2px;
+      }
+      #timing {
+        font-size: 0.85rem;
+        opacity: 0.7;
+        margin: 0;
+      }
     </style>
   </head>
   <body>
@@ -37,7 +63,17 @@
     <div class="box">
       <button id="recBtn">🎙️ Nagraj / Zatrzymaj</button>
       <button onclick="resetDemo()">🔄 Resetuj stan banku</button>
+      <label
+        ><input type="checkbox" id="autoListen" checked /> Rozmowa ciągła
+        (po odpowiedzi znów słucha)</label
+      >
       <p id="status">Status: gotowy</p>
+      <p id="timing"></p>
+    </div>
+
+    <div class="box">
+      <h3>Rozmowa:</h3>
+      <div id="chat"></div>
     </div>
 
     <div class="box">
@@ -57,68 +93,294 @@
     </div>
 
     <script>
-      let mediaRecorder,
+      const $ = (id) => document.getElementById(id);
+
+      // Ustawienia wykrywania końca wypowiedzi (prosty VAD po głośności)
+      const SILENCE_MS = 1200; // tyle ciszy po mowie kończy nagranie
+      const NO_SPEECH_MS = 8000; // tyle czekamy na początek mowy
+      const MAX_MS = 30000;
+      const MIN_SPEECH_MS = 250;
+
+      let stream = null,
+        audioCtx = null,
+        analyser = null,
+        recorder = null,
         chunks = [],
-        isRecording = false;
+        vadTimer = null,
+        state = "idle", // idle | listening | busy | speaking
+        sendAfterStop = true,
+        currentAudio = null,
+        turnId = 0;
+
+      function setStatus(text) {
+        $("status").textContent = text;
+      }
+
+      function addLine(who, text) {
+        const div = document.createElement("div");
+        div.className = "line " + (who === "Ty" ? "user" : "bot");
+        const label = document.createElement("b");
+        label.textContent = who;
+        const body = document.createElement("span");
+        body.textContent = text;
+        div.append(label, body);
+        $("chat").appendChild(div);
+        $("chat").scrollTop = $("chat").scrollHeight;
+      }
 
       async function refreshState() {
         const res = await fetch("/api/state");
         const data = await res.json();
-        document.getElementById("stateView").textContent = JSON.stringify(
-          data.state,
-          null,
-          2,
-        );
+        $("stateView").textContent = JSON.stringify(data.state, null, 2);
       }
 
       async function resetDemo() {
+        stopEverything();
         await fetch("/api/reset", { method: "POST" });
+        $("chat").innerHTML = "";
+        $("timing").textContent = "";
         refreshState();
+      }
+
+      // ---- WAV 16 kHz mono (tego wymaga ASR) ----
+      function encodeWav(samples, rate) {
+        const buf = new ArrayBuffer(44 + samples.length * 2);
+        const v = new DataView(buf);
+        const w = (o, s) => {
+          for (let i = 0; i < s.length; i++) v.setUint8(o + i, s.charCodeAt(i));
+        };
+        w(0, "RIFF");
+        v.setUint32(4, 36 + samples.length * 2, true);
+        w(8, "WAVE");
+        w(12, "fmt ");
+        v.setUint32(16, 16, true);
+        v.setUint16(20, 1, true);
+        v.setUint16(22, 1, true);
+        v.setUint32(24, rate, true);
+        v.setUint32(28, rate * 2, true);
+        v.setUint16(32, 2, true);
+        v.setUint16(34, 16, true);
+        w(36, "data");
+        v.setUint32(40, samples.length * 2, true);
+        let o = 44;
+        for (let i = 0; i < samples.length; i++, o += 2) {
+          const s = Math.max(-1, Math.min(1, samples[i]));
+          v.setInt16(o, s < 0 ? s * 0x8000 : s * 0x7fff, true);
+        }
+        return new Blob([v], { type: "audio/wav" });
+      }
+
+      async function blobToWav16k(blob) {
+        const decoded = await audioCtx.decodeAudioData(
+          await blob.arrayBuffer(),
+        );
+        const rate = 16000;
+        const offline = new OfflineAudioContext(
+          1,
+          Math.max(1, Math.ceil(decoded.duration * rate)),
+          rate,
+        );
+        const src = offline.createBufferSource();
+        src.buffer = decoded;
+        src.connect(offline.destination);
+        src.start();
+        const rendered = await offline.startRendering();
+        return encodeWav(rendered.getChannelData(0), rate);
+      }
+
+      // ---- nagrywanie z automatycznym końcem po ciszy ----
+      async function startListening() {
+        if (state === "listening" || state === "busy") return;
+        try {
+          if (!stream) {
+            stream = await navigator.mediaDevices.getUserMedia({
+              audio: {
+                echoCancellation: true,
+                noiseSuppression: true,
+                channelCount: 1,
+              },
+            });
+          }
+          if (!audioCtx) audioCtx = new AudioContext();
+          if (audioCtx.state === "suspended") await audioCtx.resume();
+          const source = audioCtx.createMediaStreamSource(stream);
+          analyser = audioCtx.createAnalyser();
+          analyser.fftSize = 1024;
+          source.connect(analyser);
+
+          chunks = [];
+          sendAfterStop = true;
+          recorder = new MediaRecorder(stream);
+          recorder.ondataavailable = (e) => chunks.push(e.data);
+          recorder.onstop = () => {
+            source.disconnect();
+            onRecorded();
+          };
+          recorder.start();
+          state = "listening";
+          setStatus("🔴 Słucham... mów (kliknij ponownie, aby wysłać od razu)");
+          watchSilence();
+        } catch (err) {
+          state = "idle";
+          setStatus("Błąd mikrofonu: " + err.message);
+        }
+      }
+
+      function watchSilence() {
+        const buf = new Float32Array(analyser.fftSize);
+        const t0 = performance.now();
+        let noise = 0,
+          speechStart = null,
+          lastVoice = null;
+        clearInterval(vadTimer);
+        vadTimer = setInterval(() => {
+          analyser.getFloatTimeDomainData(buf);
+          let sum = 0;
+          for (const x of buf) sum += x * x;
+          const rms = Math.sqrt(sum / buf.length);
+          const now = performance.now();
+          if (now - t0 < 400) {
+            noise = Math.min(Math.max(noise, rms), 0.03); // kalibracja szumu tła
+            return;
+          }
+          const threshold = Math.max(0.02, noise * 2.5);
+          if (rms > threshold) {
+            if (speechStart === null) speechStart = now;
+            lastVoice = now;
+          } else if (speechStart !== null && now - lastVoice > SILENCE_MS) {
+            if (lastVoice - speechStart >= MIN_SPEECH_MS) return finishRecording(true);
+            speechStart = null; // krótki trzask, nie mowa
+          }
+          if (speechStart === null && now - t0 > NO_SPEECH_MS) {
+            setStatus("Nie słyszę mowy. Kliknij, aby spróbować ponownie.");
+            return finishRecording(false);
+          }
+          if (now - t0 > MAX_MS) finishRecording(true);
+        }, 50);
+      }
+
+      function finishRecording(send) {
+        clearInterval(vadTimer);
+        sendAfterStop = send;
+        if (recorder && recorder.state !== "inactive") recorder.stop();
+      }
+
+      async function onRecorded() {
+        if (!sendAfterStop) {
+          state = "idle";
+          return;
+        }
+        state = "busy";
+        const myTurn = ++turnId;
+        setStatus("⏳ Rozpoznaję i myślę...");
+        try {
+          const wav = await blobToWav16k(
+            new Blob(chunks, { type: recorder.mimeType }),
+          );
+          const form = new FormData();
+          form.append("file", wav, "recording.wav");
+          const res = await fetch("/api/turn-audio", {
+            method: "POST",
+            body: form,
+          });
+          if (myTurn !== turnId) return; // w międzyczasie reset/przerwanie
+          await handleTurn(await res.json(), true);
+        } catch (err) {
+          state = "idle";
+          setStatus("Błąd: " + err.message);
+        }
+      }
+
+      function showTiming(data) {
+        const t = data.timings || {};
+        const parts = [];
+        if (t.asr_ms !== undefined) parts.push("ASR " + t.asr_ms + " ms");
+        if (t.llm_ms) parts.push("LLM " + t.llm_ms + " ms");
+        if (t.tts_ms !== undefined) parts.push("TTS " + t.tts_ms + " ms");
+        parts.push("razem " + data.latency_ms + " ms");
+        if (data.model) parts.push("model: " + data.model);
+        $("timing").textContent = parts.join(" · ");
+      }
+
+      async function handleTurn(data, continueListening) {
+        if (data.transcript) addLine("Ty", data.transcript);
+        addLine("Asystent", data.reply);
+        showTiming(data);
+        if (data.warnings && data.warnings.length) {
+          console.warn("Ostrzeżenia:", data.warnings);
+        }
+        refreshState();
+        state = "speaking";
+        setStatus("🔊 Asystent mówi... (kliknij, aby przerwać)");
+        await playReply(data.audio_base64);
+        if (state !== "speaking") return; // przerwano w trakcie
+        state = "idle";
+        if (continueListening && $("autoListen").checked) {
+          startListening();
+        } else {
+          setStatus("Status: gotowy");
+        }
+      }
+
+      function playReply(b64) {
+        return new Promise((resolve) => {
+          if (!b64) return resolve();
+          const audio = new Audio("data:audio/wav;base64," + b64);
+          currentAudio = audio;
+          audio.onended = audio.onerror = () => {
+            currentAudio = null;
+            resolve();
+          };
+          audio.play().catch(() => resolve());
+        });
+      }
+
+      function stopEverything() {
+        turnId++;
+        clearInterval(vadTimer);
+        if (currentAudio) {
+          currentAudio.pause();
+          currentAudio = null;
+        }
+        if (recorder && recorder.state !== "inactive") {
+          sendAfterStop = false;
+          recorder.stop();
+        }
+        state = "idle";
+        setStatus("Status: gotowy");
       }
 
       async function sendText() {
-        const text = document.getElementById("txtInput").value;
-        const res = await fetch("/api/turn-text", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ text }),
-        });
-        const data = await res.json();
-        document.getElementById("status").textContent =
-          `Asystent (${data.latency_ms} ms): ${data.reply}`;
-        refreshState();
+        const text = $("txtInput").value.trim();
+        if (!text) return;
+        stopEverything();
+        $("txtInput").value = "";
+        state = "busy";
+        setStatus("⏳ Myślę...");
+        try {
+          const res = await fetch("/api/turn-text", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ text }),
+          });
+          await handleTurn(await res.json(), false);
+        } catch (err) {
+          state = "idle";
+          setStatus("Błąd: " + err.message);
+        }
       }
 
-      document.getElementById("recBtn").onclick = async () => {
-        if (!isRecording) {
-          const stream = await navigator.mediaDevices.getUserMedia({
-            audio: true,
-          });
-          mediaRecorder = new MediaRecorder(stream);
-          chunks = [];
-          mediaRecorder.ondataavailable = (e) => chunks.push(e.data);
-          mediaRecorder.onstop = async () => {
-            const blob = new Blob(chunks, { type: "audio/webm" });
-            const form = new FormData();
-            form.append("file", blob, "recording.webm");
-            document.getElementById("status").textContent =
-              "Wysyłanie audio...";
-            const res = await fetch("/api/turn-audio", {
-              method: "POST",
-              body: form,
-            });
-            const data = await res.json();
-            document.getElementById("status").textContent =
-              `Wynik (${data.latency_ms} ms): ${data.reply}`;
-            refreshState();
-          };
-          mediaRecorder.start();
-          isRecording = true;
-          document.getElementById("status").textContent =
-            "🔴 Nagrywanie... kliknij ponownie aby wysłać";
-        } else {
-          mediaRecorder.stop();
-          isRecording = false;
+      $("txtInput").addEventListener("keydown", (e) => {
+        if (e.key === "Enter") sendText();
+      });
+
+      // Jeden przycisk: start -> wyślij od razu -> przerwij odpowiedź i słuchaj
+      $("recBtn").onclick = () => {
+        if (state === "idle") startListening();
+        else if (state === "listening") finishRecording(true);
+        else if (state === "speaking") {
+          stopEverything();
+          startListening();
         }
       };
 
