@@ -9,8 +9,7 @@ from .model import Account, Bill, Card, Customer, LimitType, Transaction, Transa
 from .service import BankService
 
 DEMO_CUSTOMER_ID = "4502001984"
-DEMO_ACCOUNT_ID = "45102010260000120201458932"
-
+DEMO_ACCOUNT_ID = "61 1090 1014 0000 0712 1981 2874"
 
 def format_pln(grosze: int) -> str:
     sign = "-" if grosze < 0 else ""
