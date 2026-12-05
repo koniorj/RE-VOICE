@@ -215,5 +215,5 @@ def parse_nlu(obj: dict) -> Nlu:
         slots["limit_type"] = alias_type
 
     reply = obj.get("reply")
-    reply_str = str(reply).strip() if reply else None
+    reply_str = (str(reply).strip() or None) if reply is not None else None
     return Nlu(intent=intent, topic=topic, slots=slots, reply=reply_str)

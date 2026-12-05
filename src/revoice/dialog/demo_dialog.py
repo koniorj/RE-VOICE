@@ -227,7 +227,10 @@ class DemoDialog:
     @staticmethod
     def _fold_text(text: str) -> str:
         normalized = unicodedata.normalize("NFD", (text or "").lower())
-        return "".join(c for c in normalized if unicodedata.category(c) != "Mn")
+        folded = "".join(c for c in normalized if unicodedata.category(c) != "Mn")
+        # Polish ł does not decompose under NFD, but our accent-insensitive rules
+        # use its ASCII form (e.g. "powiedziałam" -> "powiedzialam").
+        return folded.replace("ł", "l")
 
     @classmethod
     def _looks_like_question(cls, text: str) -> bool:

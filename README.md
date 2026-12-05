@@ -21,12 +21,18 @@ RE-VOICE/
 │   └── bench_llm.py            # Porównanie modeli pod kątem trafności i czasu odpowiedzi
 ├── tests/
 │   ├── test_bank.py            # Operacje na koncie i potwierdzanie zmian
+│   ├── test_bank_service_edges.py # Walidacja operacji bankowych i błędy bez skutków ubocznych
 │   ├── test_demo_dialog.py     # Przebiegi rozmowy i zmiany w symulowanym banku
+│   ├── test_dialog_memory.py   # Pamięć imienia, powitania i przypominanie rozmowy
+│   ├── test_model_boundaries.py # Granice kwot, limitów i statusów modeli
+│   ├── test_operation_policy.py # Potwierdzanie, PIN, anulowanie i wygasanie operacji
 │   ├── test_limits_i18n.py     # Limity kart, języki odpowiedzi i odtwarzanie TTS
 │   ├── test_nlu.py             # Parser intencji i mapowanie etykiet referencyjnych
+│   ├── test_nlu_contract.py    # Walidacja slotów, tematów FAQ i kontekstu historii
 │   ├── test_nlu_live.py        # Test zdalnego LLM na wzorcowych transkrypcjach
+│   ├── test_api_contract.py   # Walidacja API, błędy audio i resetu
 │   ├── test_server_demo.py     # Endpointy, tury głosowe i obsługa błędów
-│   ├── test_scenarios.py       # Szkic scenariusza end-to-end oznaczony jako pomijany
+│   ├── test_scenarios.py       # Wieloturowe scenariusze API z PIN-em i stanem banku
 │   └── wyniki_RE_VOICE_*.csv   # Zapisany przykładowy przebieg testu audio
 ├── web/
 │   ├── index.html              # Panel, mikrofon, odtwarzanie, barge-in i czasy odpowiedzi
@@ -118,7 +124,7 @@ python scripts/eval_asr_intents.py --output wyniki.csv
 
 CSV zawiera transkrypcje, klasyfikację, odpowiedzi, stan konta oraz czasy ASR, LLM i TTS. `trafienie_calosci` sprawdza klasyfikację, w tym temat dla FAQ. `audio_dostepne` informuje o dostępności pierwszego fragmentu głosu. Przy ponownym uruchomieniu podaj inną nazwę pliku lub pomiń `--output`, aby zapisać raport z datą w katalogu domowym.
 
-Testy banku, dialogu, parsera i API można uruchomić lokalnie. Poniższe polecenia są dla PowerShella. W Bash ustaw ścieżkę poleceniem `export PYTHONPATH=src`.
+Testy banku, dialogu, parsera i API można uruchomić lokalnie. Poniższe polecenia są dla PowerShella:
 
 ```powershell
 python -m pip install -r requirements-dev.txt
@@ -126,7 +132,7 @@ $env:PYTHONPATH = "src"
 python -m pytest -q
 ```
 
-W sprawdzonym przebiegu przeszły 72 testy, 2 zostały pominięte, a 2 testy płatności zakończyły się błędem. Oba testy przechodzą od wskazania rachunku do „Tak” z pominięciem wyboru karty, którego wymaga obecny dialog.
+Testy scenariuszy, dialogu i banku używają kontrolowanych danych oraz mocków LLM/TTS; nie wymagają zewnętrznych usług. Ewaluacja rzeczywistego LLM jest osobna i domyślnie pomijana. Uruchom ją jawnie w PowerShellu: `$env:RUN_LLM_EVAL = "1"; python -m pytest tests/test_nlu_live.py -v` (wymaga skonfigurowanego endpointu LLM).
 
 ## Ograniczenia
 
