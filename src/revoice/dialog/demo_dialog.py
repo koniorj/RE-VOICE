@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import re
 import time
+import unicodedata
 from collections import deque
 from dataclasses import dataclass
 
@@ -20,7 +21,7 @@ from ..config import ConfigError
 from .nlu import Nlu, build_messages, parse_nlu
 from .operations import EXECUTED, Operation, OperationManager
 
-HISTORY_TURNS = 4  # tyle ostatnich par pytanie-odpowiedź widzi LLM
+HISTORY_TURNS = 12  # tyle ostatnich par pytanie-odpowiedź widzi LLM
 
 # Treści informacyjne fikcyjnego banku (demo). Krótkie zdania, bez cyfr, gotowe do czytania na głos.
 FAQ = {
@@ -111,6 +112,7 @@ class DemoDialog:
         self.ops = OperationManager(bank, customer_id, read_only)
         self.awaiting: str | None = None  # intencja, dla której dopytaliśmy o kartę lub rachunek
         self.last_reply: str | None = None
+        self.user_name: str | None = None  # imię podane przez rozmówcę; nie utożsamiamy go z właścicielem konta
         self.history: deque[tuple[str, str]] = deque(maxlen=HISTORY_TURNS)
 
     @property
@@ -119,14 +121,102 @@ class DemoDialog:
 
     def respond(self, text: str) -> DialogResult:
         text = (text or "").strip()
+        self._remember_user_name(text)
         result = self._respond(text)
         self.last_reply = result.reply
         if text and result.intent != "error":
             self.history.append((text, result.reply))
         return result
 
+    def _remember_user_name(self, text: str) -> None:
+        # Zapamiętuj wyłącznie jawne przedstawienie się. Sam właściciel konta
+        # pozostaje osobną informacją pobieraną z danych bankowych.
+        name_pattern = r"([^\W\d_]+(?:-[^\W\d_]+)?)"
+        patterns = (
+            r"\b(?:mam\s+na\s+imi[eę]|nazywam\s+si[eę]|jestem)\s+" + name_pattern + r"\b",
+            r"\b" + name_pattern + r"\s+jestem\b",
+        )
+        match = next(
+            (m for pattern in patterns if (m := re.search(pattern, text, re.IGNORECASE))),
+            None,
+        )
+        if match:
+            candidate = match.group(1).strip()
+            if self._looks_like_question(candidate):
+                return
+            if candidate.lower() not in {
+                "zadowolona", "zadowolony", "gotowa", "gotowy", "pewna", "pewny",
+                "kobietą", "mężczyzną", "klientem", "klientką", "tutaj", "zmarznięta",
+            }:
+                self.user_name = candidate.capitalize()
+
+    @staticmethod
+    def _fold_text(text: str) -> str:
+        normalized = unicodedata.normalize("NFD", (text or "").lower())
+        return "".join(c for c in normalized if unicodedata.category(c) != "Mn")
+
+    @classmethod
+    def _looks_like_question(cls, text: str) -> bool:
+        folded = cls._fold_text(text).strip()
+        return "?" in text or bool(
+            re.match(
+                r"^(?:a\s+)?(?:ile|jak|co|kto|komu|czemu|dlaczego|czy|gdzie|kiedy|jaki|jaka|jakie|ktory|ktora|ktore|o\s+co)\b",
+                folded,
+            )
+        )
+
+    def _recall_from_history(self, text: str) -> str | None:
+        """Odtwórz wcześniejszą wypowiedź klienta zamiast prosić LLM o zgadywanie."""
+        folded = self._fold_text(text)
+        asks_what_user_asked = bool(
+            re.search(r"\b(o\s+co|jakie\s+pytanie|co\s+zapytalam|co\s+zapytalem|czego\s+zapytalam|czego\s+zapytalem)\b", folded)
+        )
+        asks_what_user_said = bool(
+            re.search(r"\b(co\s+powiedzialam|co\s+powiedzialem|jaka\s+byla\s+moja\s+poprzednia\s+wypowiedz)\b", folded)
+        )
+        if not (asks_what_user_asked or asks_what_user_said):
+            return None
+
+        number_words = {
+            "jeden": 1, "jedna": 1, "jedno": 1, "dwa": 2, "dwie": 2,
+            "trzy": 3, "cztery": 4, "piec": 5, "szesc": 6, "siedem": 7,
+            "osiem": 8, "dziewiec": 9, "dziesiec": 10,
+        }
+        count_match = re.search(
+            r"\b(\d+|jeden|jedna|jedno|dwa|dwie|trzy|cztery|piec|szesc|siedem|osiem|dziewiec|dziesiec)\s+(?:pytan\w*|wypowiedzi\w*)\s+temu\b",
+            folded,
+        )
+        count = 1
+        if count_match:
+            raw_count = count_match.group(1)
+            count = int(raw_count) if raw_count.isdigit() else number_words[raw_count]
+
+        prior_user_messages = [user_text for user_text, _ in reversed(self.history)]
+        if asks_what_user_asked:
+            prior_user_messages = [message for message in prior_user_messages if self._looks_like_question(message)]
+        if count > len(prior_user_messages):
+            return "Nie widzę tej wypowiedzi w dostępnej historii rozmowy."
+
+        recalled = prior_user_messages[count - 1]
+        if asks_what_user_asked:
+            return f"{count}. wcześniejsze pytanie brzmiało: {recalled}"
+        return f"Twoja poprzednia wypowiedź brzmiała: {recalled}"
+
     def _respond(self, text: str) -> DialogResult:
         self.ops.tick()
+
+        folded = re.sub(r"[^a-ząćęłńóśźż ]", " ", text.lower())
+        folded = " ".join(folded.split())
+        if re.search(r"\b(jak mam na imi[eę]|jak si[eę] nazywam|jak mam na imie)\b", folded):
+            if self.user_name:
+                reply = f"Podałaś mi, że masz na imię {self.user_name}."
+            else:
+                reply = "Nie podałaś mi jeszcze swojego imienia. Właścicielem konta demonstracyjnego jest Jan Kowalski."
+            return DialogResult(reply, "recall_name")
+
+        recalled = self._recall_from_history(text)
+        if recalled:
+            return DialogResult(recalled, "recall_history")
 
         # 1. Odpowiedź na dopytanie o kartę lub rachunek z poprzedniej tury
         if self.awaiting:
@@ -139,6 +229,14 @@ class DemoDialog:
                 bill = _match_bill(text, self._unpaid_bills())
                 if bill:
                     return DialogResult(self._propose_bill(bill), pending)
+            # Zachowaj kontekst pytania uzupełniającego dla NLU, jeśli prosta reguła
+            # nie rozpoznała odpowiedzi (np. liczby wypowiedzianej słownie).
+            self.awaiting = pending
+        awaiting_summary = {
+            "block_card": "podanie karty do zablokowania",
+            "unblock_card": "podanie karty do odblokowania",
+            "pay_bill": "wskazanie rachunku do opłacenia",
+        }.get(self.awaiting)
 
         # 2. Krótkie "tak"/"nie" przy oczekującej operacji: bez LLM-a (szybciej i pewniej)
         if self.ops.pending:
@@ -148,24 +246,30 @@ class DemoDialog:
             if 0 < len(words) <= 4 and words[0] in _NO:
                 return DialogResult(self._deny(), "deny")
 
-        # 3. Powitania, podziękowania, pożegnania
-        social = self._social(text)
-        if social:
-            return DialogResult(social, "social")
-
-        # 4. Rozumienie wypowiedzi przez LLM (główny model, w razie błędu zapasowy)
+        # 3. Rozumienie wypowiedzi przez LLM (główny model, w razie błędu zapasowy).
+        # Powitania i krótkie reakcje również przechodzą przez NLU, żeby model
+        # widział pełną historię i rozpoznawał je w kontekście rozmowy.
         t0 = time.perf_counter()
         pending = self.ops.pending
+        history_messages = [
+            {"role": role, "content": content}
+            for user_text, assistant_text in self.history
+            for role, content in (("user", user_text), ("assistant", assistant_text))
+        ]
         try:
             nlu, res = llm.chat_json(
                 build_messages(
                     text,
                     pending_summary=pending.summary if pending else None,
                     last_operation_summary=self.ops.last_summary(),
-                    history=list(self.history),
+                    history=history_messages,
+                    awaiting_summary=awaiting_summary,
+                    state=self._nlu_state(),
                 ),
                 validate=parse_nlu,
-                max_tokens=120,
+                # Rozszerzony prompt zawiera stan konta i wymaga pełnego obiektu JSON.
+                # Większy limit ogranicza ryzyko ucięcia odpowiedzi NLU.
+                max_tokens=300,
             )
         except (ApiError, ConfigError) as exc:
             return DialogResult(_ERROR_REPLY, "error", int((time.perf_counter() - t0) * 1000), note=str(exc)[:300])
@@ -177,19 +281,23 @@ class DemoDialog:
             reply = "Nie mogę teraz odczytać stanu konta."
         return DialogResult(reply, nlu.intent, llm_ms, res.model)
 
-    @staticmethod
-    def _social(text: str) -> str | None:
-        words = re.sub(r"[^\w\s]", " ", text.lower()).split()
-        if not words or len(words) > 3:
-            return None
-        joined = " ".join(words)
-        if re.match(r"^(dzień dobry|dobry wieczór|dobry|cześć|witam|hej|halo)\b", joined):
-            return "Dzień dobry! W czym mogę pomóc?"
-        if re.match(r"^(dzięki|dziękuję|dziękuje)\b", joined):
-            return "Proszę bardzo. Czy mogę jeszcze w czymś pomóc?"
-        if re.match(r"^(do widzenia|żegnam|na razie|dobranoc|pa)\b", joined):
-            return "Do widzenia! Miłego dnia."
-        return None
+    def _nlu_state(self) -> dict:
+        """Minimalny stan demonstracyjnego klienta przekazywany do klasyfikacji i odpowiedzi."""
+        accounts = self.customer.get_accounts()
+        account = next((item for item in accounts if item.is_active()), accounts[0] if accounts else None)
+        return {
+            "user": f"{self.customer.first_name} {self.customer.last_name}",
+            "conversation_user_name": self.user_name,
+            "balance": account.get_balance() / 100 if account else None,
+            "currency": account.currency if account else None,
+            "atm_limit": None,
+            "cards": [
+                {"last4": card.get_last_four_digits(), "status": card.status.value}
+                for card in self.customer.get_cards()
+            ],
+            "bills": [bill.get_details() for bill in self.customer.get_bills()],
+            "transactions": [tx.get_details() for tx in self.customer.get_transactions()[-5:]],
+        }
 
     # ---- intencje --------------------------------------------------------------------
 
@@ -258,6 +366,24 @@ class DemoDialog:
                 )
                 answer += " " + statuses
             return answer
+
+        if intent == "answer_from_context":
+            reply = (nlu.reply or "").strip()
+            if not reply:
+                return _UNKNOWN_REPLY
+            # Odpowiedź kontekstowa może informować, ale nie może ogłaszać skutku operacji.
+            if re.search(r"\b(została zablokowana|został zablokowany|opłaciłam|opłaciłem|wykonałam przelew|zmieniłam limit)\b", reply, re.I):
+                return _UNKNOWN_REPLY
+            return reply
+
+        if intent == "greeting":
+            return "Dzień dobry! W czym mogę pomóc?"
+        if intent == "goodbye":
+            return "Do widzenia!"
+        if intent == "handover":
+            return "Nie mogę teraz połączyć z konsultantem. Mogę pomóc w sprawach dotyczących salda, kart i rachunków."
+        if intent == "out_of_scope":
+            return "Mogę pomagać w sprawach bankowych. W czym mogę pomóc w związku z kontem, kartą lub rachunkiem?"
 
         return _UNKNOWN_REPLY
 

@@ -606,6 +606,18 @@
         });
       }
 
+      $("greetingBtn").onclick = async () => {
+        try {
+          const res = await apiFetch("/api/greeting");
+          const data = await responseJson(res);
+          if (data.audio_base64) await playReply(data.audio_base64);
+          $("greetingBtn").hidden = true;
+        } catch (err) {
+          setState("idle");
+          addMsg("bot", "Błąd: " + err.message);
+        }
+      };
+
       function stopEverything() {
         turnId++;
         clearInterval(vadTimer);
@@ -626,7 +638,7 @@
         showTyping();
         const myTurn = ++turnId;
         try {
-          const res = await fetch("/api/turn-text", {
+          const res = await apiFetch("/api/turn-text", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({ text }),
