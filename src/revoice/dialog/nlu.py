@@ -16,7 +16,11 @@ OPERATION_INTENTS = [
     "unblock_card",
     "pay_bill",
 ]
-DIALOG_INTENTS = ["confirm", "deny", "cancel_last", "repeat", "faq", "unknown"]
+DIALOG_INTENTS = [
+    "confirm", "deny", "cancel_last", "repeat", "faq",
+    "greeting", "gratitude", "goodbye", "help", "out_of_scope", "unknown",
+    "acknowledgement", "recall_name", "recall_previous", "get_currency", "identity",
+]
 INTENTS = OPERATION_INTENTS + DIALOG_INTENTS
 
 FAQ_TOPICS = [
@@ -69,37 +73,58 @@ Dozwolone klucze w slots: card (końcówka numeru karty, np. "4417"), new_limit_
 bill (nazwa rachunku), n (liczba transakcji do podania).
 
 Zasady:
+- Krótkie zwroty społeczne klasyfikuj jako greeting, gratitude albo goodbye, nigdy jako out_of_scope.
+- Pytanie „co możesz zrobić?” lub „w czym możesz pomóc?” klasyfikuj jako help.
+- „Jak mam na imię?” klasyfikuj jako recall_name; pytanie o poprzednią wypowiedź jako recall_previous.
+- Pytanie o walutę konta klasyfikuj jako get_currency, a „jakim jestem użytkownikiem?” jako identity.
+- Krótkie „dobra”, „okej” lub „ok” bez oczekującej operacji to acknowledgement.
+- out_of_scope wybieraj wyłącznie dla jasnych pytań niezwiązanych z bankiem; samo powitanie,
+  podziękowanie, krótkie potwierdzenie lub prośba o pomoc nie jest out_of_scope.
 - Gdy w stanie rozmowy jest operacja oczekująca na potwierdzenie: "tak", "potwierdzam", "dobrze" to confirm; \
 "nie", "anuluj", "jednak nie", "zostaw" to deny.
 - "Anuluj", "cofnij to" bez operacji oczekującej to cancel_last.
-- Jeśli klient zmienił zdanie, wybierz jego OSTATNI zamiar.
-- Nie zgaduj. Gdy wypowiedź jest niejasna lub nie dotyczy banku, zwróć intent unknown.
+- Jeśli klient zmienił zdanie, wybierz jego OSTATNI zamiar (uwzględniając historię rozmowy).
+- Gdy pytanie jest zrozumiałe, ale zupełnie nie dotyczy bankowości (np. pogoda, sport, żarty, wiedza ogólna), zwróć intent out_of_scope.
+- Gdy wypowiedź jest urwana, niezrozumiała lub to błąd rozpoznawania mowy, zwróć intent unknown.
 
 Przykłady:
 Wypowiedź: "ile mam teraz pieniędzy na koncie" -> {{"intent": "get_balance", "topic": null, "slots": {{}}}}
 Wypowiedź: "zgubiłem kartę, zablokuj ją" -> {{"intent": "block_card", "topic": null, "slots": {{}}}}
 Wypowiedź: "ustaw limit w bankomacie na 2000 złotych" -> {{"intent": "change_atm_limit", "topic": null, "slots": {{"new_limit_pln": 2000}}}}
 Wypowiedź: "chcę założyć konto z partnerem" -> {{"intent": "faq", "topic": "joint_account", "slots": {{}}}}
+Wypowiedź: "Dzień dobry" -> {{"intent": "greeting", "topic": null, "slots": {{}}}}
+Wypowiedź: "Dziękuję" -> {{"intent": "gratitude", "topic": null, "slots": {{}}}}
+Wypowiedź: "Co możesz zrobić?" -> {{"intent": "help", "topic": null, "slots": {{}}}}
+Wypowiedź: "Jak mam na imię?" -> {{"intent": "recall_name", "topic": null, "slots": {{}}}}
+Wypowiedź: "Jaka była moja poprzednia wypowiedź?" -> {{"intent": "recall_previous", "topic": null, "slots": {{}}}}
+Wypowiedź: "W jakiej walucie jest moje konto?" -> {{"intent": "get_currency", "topic": null, "slots": {{}}}}
 """
-
 
 def build_messages(
     utterance: str,
     *,
+    history: list[dict] | None = None,
     pending_summary: str | None = None,
     last_operation_summary: str | None = None,
 ) -> list[dict]:
+    # Do 12 ostatnich wypowiedzi użytkownika i odpowiedzi asystenta.
+    recent = (history or [])[-24:]
+    history_lines = "\n".join(
+        f"- {'Klient' if m['role'] == 'user' else 'Asystent'}: {m['content']}"
+        for m in recent
+    ) or "brak"
+
     state = (
+        f"Ostatnie wypowiedzi w rozmowie:\n{history_lines}\n\n"
         "Stan rozmowy:\n"
         f"- operacja oczekująca na potwierdzenie: {pending_summary or 'brak'}\n"
         f"- ostatnia operacja: {last_operation_summary or 'brak'}\n"
-        f'Wypowiedź klienta: "{utterance}"'
+        f'Aktualna wypowiedź klienta: "{utterance}"'
     )
     return [
         {"role": "system", "content": SYSTEM_PROMPT},
         {"role": "user", "content": state},
     ]
-
 
 def parse_nlu(obj: dict) -> Nlu:
     """Waliduje JSON z modelu. Rzuca ValueError przy niepoprawnym kształcie."""

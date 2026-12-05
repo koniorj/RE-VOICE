@@ -132,6 +132,10 @@
         const res = await fetch("/api/state");
         const data = await res.json();
         $("stateView").textContent = JSON.stringify(data.state, null, 2);
+        $("chat").innerHTML = "";
+        for (const item of data.history || []) {
+          addLine(item.role === "user" ? "Ty" : "Asystent", item.content);
+        }
       }
 
       async function resetDemo() {
@@ -139,7 +143,7 @@
         await fetch("/api/reset", { method: "POST" });
         $("chat").innerHTML = "";
         $("timing").textContent = "";
-        refreshState();
+        await refreshState();
       }
 
       // ---- WAV 16 kHz mono (tego wymaga ASR) ----
@@ -309,7 +313,7 @@
         if (data.warnings && data.warnings.length) {
           console.warn("Ostrzeżenia:", data.warnings);
         }
-        refreshState();
+        await refreshState();
         state = "speaking";
         setStatus("🔊 Asystent mówi... (kliknij, aby przerwać)");
         await playReply(data.audio_base64);

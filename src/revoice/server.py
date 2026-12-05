@@ -12,35 +12,19 @@ from pydantic import BaseModel
 from .audio.normalize import AudioError, ensure_wav16k
 from .clients import asr as asr_client
 from .clients import tts as tts_client
-from .dialog.demo_dialog import DemoDialog
+from .dialog.manager import DialogManager
+from .bank.service import BankingService
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
 log = logging.getLogger("revoice")
 
 app = FastAPI(title="RE:VOICE Banking Assistant")
 
-# Tymczasowy stan w pamięci (docelowo przeniesiecie to do src/revoice/bank/service.py)
-INITIAL_STATE = {
-    "user": "Jan Kowalski",
-    "balance": 4500.50,
-    "currency": "PLN",
-    "cards": {
-        "debit": {"name": "Karta debetowa", "last4": "4321", "status": "ACTIVE"},
-        "credit": {"name": "Karta kredytowa", "last4": "8765", "status": "ACTIVE"},
-    },
-    "transactions": [
-        {"title": "Sklep spożywczy", "amount": -124.50, "date": "2026-12-04"},
-        {"title": "Wynagrodzenie", "amount": 5200.00, "date": "2026-12-01"},
-    ],
-    "last_action": "System uruchomiony"
-}
-
-bank_state = INITIAL_STATE.copy()
+bank = BankingService()
 chat_history = []
 
-# Tymczasowy rozmówca: rozumie wypowiedzi przez LLM, ale NIE zmienia bank_state (tylko odczyt).
-# Gdy powstanie dialog/manager.py, podmieńcie obiekt w _reply_turn().
-dialog = DemoDialog()
+dialog = DialogManager(bank)
+chat_history.append({"role": "assistant", "content": dialog.initial_greeting()})
 
 
 class TextTurnRequest(BaseModel):
@@ -55,20 +39,16 @@ def health():
 
 @app.get("/api/state")
 def get_state():
-    return {"state": bank_state, "history": chat_history}
+    return {"state": bank.snapshot(), "history": chat_history}
 
 
 @app.post("/api/reset")
 def reset_state():
-    global bank_state, chat_history
-    bank_state = {
-        **INITIAL_STATE,
-        "cards": {k: v.copy() for k, v in INITIAL_STATE["cards"].items()},
-        "transactions": [t.copy() for t in INITIAL_STATE["transactions"]],
-    }
-    chat_history = []
+    global chat_history
+    bank.reset()
     dialog.reset()
-    return {"status": "reset_ok", "state": bank_state}
+    chat_history = [{"role": "assistant", "content": dialog.initial_greeting()}]
+    return {"status": "reset_ok", "state": bank.snapshot()}
 
 
 def _ms(t0: float) -> int:
@@ -99,7 +79,7 @@ def _finish(transcript: str, reply: str, intent: str, speak: bool, timings: dict
         "transcript": transcript,
         "reply": reply,
         "audio_base64": audio_b64,
-        "state": bank_state,
+        "state": bank.snapshot(),
         "latency_ms": _ms(t0),
         "timings": timings,
         "intent": intent,
@@ -109,7 +89,7 @@ def _finish(transcript: str, reply: str, intent: str, speak: bool, timings: dict
 
 
 def _reply_turn(transcript: str, speak: bool, timings: dict, warnings: list, t0: float):
-    result = dialog.respond(transcript, bank_state)
+    result = dialog.respond(transcript, bank.snapshot())
     timings["llm_ms"] = result.llm_ms
     if result.note:
         warnings.append(f"LLM: {result.note}")

@@ -1,4 +1,4 @@
-"""Symulowany system bankowy (fikcyjny klient, bez prawdziwych danych).
+﻿"""Symulowany system bankowy (fikcyjny klient, bez prawdziwych danych).
 
 To jedyne źródło prawdy o stanie. Asystent może mówić tylko to, co wynika z wyników
 zwracanych przez tę klasę. Operacje zmieniające stan są dwufazowe:
@@ -9,7 +9,9 @@ zwracanych przez tę klasę. Operacje zmieniające stan są dwufazowe:
 Przed confirm() stan banku się nie zmienia. Po EXECUTED cancel() jest odrzucane
 (BankError "already_executed"), a cofnięcie to osobna operacja (UNDO_KIND).
 """
+
 from uuid import uuid4
+from datetime import date
 
 from .model import Customer, Account, Card, Bill, Transaction, TransactionType
 class BankService:
@@ -140,7 +142,7 @@ class BankService:
         account.withdraw(bill.amount)
         bill.mark_as_paid()
 
-        return self._create_transaction(account, bill.amount,f"Bill payment: {bill.recipient}", TransactionType.BILL_PAYMENT)
+        return self._create_transaction(account, -bill.amount, f"Bill payment: {bill.recipient}", TransactionType.BILL_PAYMENT)
 
     def get_customer_bills(self, customer_id):
         customer = self.customers.get(customer_id)
@@ -153,3 +155,89 @@ class BankService:
         if customer is None:
             raise ValueError("Customer not found")
         return [bill for bill in self.bills.values() if not bill.is_paid()]
+
+
+class BankingService:
+    """Adapter dialogu nad modelem domenowym z jawnym propose/confirm/cancel."""
+
+    def __init__(self):
+        self.domain = BankService()
+        self.customer = Customer("customer-1", "Jan", "Kowalski")
+        self.account = Account("account-1", balance=450_050, currency="PLN")
+        self.domain.add_customer(self.customer)
+        self.domain.add_account(self.customer.customer_id, self.account)
+        self.debit = Card("card-debit", "4321", self.account)
+        self.credit = Card("card-credit", "8765", self.account)
+        self.domain.add_card(self.debit)
+        self.domain.add_card(self.credit)
+        self.domain.add_bill(Bill("bill-energy", self.customer.customer_id, "prądu", 18_740, "2026-12-20"))
+        self.domain.add_bill(Bill("bill-water", self.customer.customer_id, "wody", 9_250, "2026-12-22"))
+        self.atm_limit = 1000
+        self.pending = None
+        self.last_action = "System uruchomiony"
+        self.domain._create_transaction(self.account, -12_450, "Sklep spożywczy", TransactionType.WITHDRAWAL)
+        self.domain._create_transaction(self.account, 520_000, "Wynagrodzenie", TransactionType.DEPOSIT)
+
+    def reset(self):
+        self.__init__()
+
+    def snapshot(self):
+        cards = {
+            "debit": self.debit,
+            "credit": self.credit,
+        }
+        return {
+            "user": f"{self.customer.first_name} {self.customer.last_name}",
+            "balance": self.domain.get_balance(self.account.account_id) / 100,
+            "currency": self.account.currency,
+            "atm_limit": self.atm_limit,
+            "cards": {key: {"name": f"Karta {key}", "last4": card.last_four_digits, "status": card.status.value} for key, card in cards.items()},
+            "transactions": [
+                {"title": tx.description, "amount": tx.amount / 100, "date": date.today().isoformat()}
+                for tx in reversed(self.domain.get_transactions(self.account.account_id)[-10:])
+            ],
+            "bills": [bill.get_details() for bill in self.domain.get_customer_bills(self.customer.customer_id)],
+            "last_action": self.last_action,
+            "pending": self.pending["summary"] if self.pending else None,
+        }
+
+    def propose(self, operation):
+        self.pending = dict(operation)
+        return self.pending
+
+    def cancel(self):
+        self.pending = None
+
+    def confirm(self):
+        if self.pending is None:
+            raise ValueError("Brak operacji oczekującej na potwierdzenie.")
+        op = self.pending
+        kind = op["intent"]
+        # Wyczyść oczekującą operację dopiero po poprawnym wykonaniu.
+        if kind == "block_card":
+            self.domain.block_card(op["card_id"])
+            result = "Karta została zablokowana."
+        elif kind == "unblock_card":
+            self.domain.unblock_card(op["card_id"])
+            result = "Karta została odblokowana."
+        elif kind == "change_atm_limit":
+            self.atm_limit = op["new_limit_pln"]
+            result = f"Nowy limit wynosi {self.atm_limit} złotych."
+        elif kind == "pay_bill":
+            self.domain.pay_bill(self.account.account_id, op["bill_id"])
+            result = f"Opłacono rachunek {op['bill']}. Nowe saldo wynosi {self.account.balance / 100:.2f} złotych."
+        else:
+            raise ValueError(f"Nieobsługiwana operacja: {kind}")
+        self.pending = None
+        self.last_action = result
+        return {"status": "executed", "op": kind, "message": result}
+
+    def card_id(self, key):
+        return self.debit.card_id if key == "debit" else self.credit.card_id
+
+    def bill_match(self, name):
+        bills = self.domain.get_unpaid_bills(self.customer.customer_id)
+        if name:
+            matches = [bill for bill in bills if name.lower() in bill.recipient.lower()]
+            return matches[0] if len(matches) == 1 else None
+        return bills[0] if len(bills) == 1 else None
