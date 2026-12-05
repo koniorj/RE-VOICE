@@ -432,7 +432,7 @@
       }
 
       async function refreshState(restoreChat = false) {
-        const data = await (await fetch("/api/state")).json();
+        const data = await responseJson(await apiFetch("/api/state"));
         renderState(data.state);
         renderLog(data.log || []);
         if (restoreChat) {
@@ -442,7 +442,7 @@
 
       async function resetDemo() {
         stopEverything();
-        await fetch("/api/reset", { method: "POST" });
+        await responseJson(await apiFetch("/api/reset", { method: "POST" }));
         $("messages").innerHTML = '<div class="hint" id="hint">Kliknij mikrofon i zapytaj o saldo albo wpisz polecenie.</div>';
         $("totalTime").textContent = "";
         for (const id of ["tAsr", "tLlm", "tTts", "tSum", "tFirstAudio"]) $(id).textContent = "—";
@@ -566,7 +566,7 @@
           const form = new FormData();
           form.append("file", wav, "recording.wav");
           const res = await fetch("/api/turn-audio", { method: "POST", body: form });
-          const data = await res.json();
+          const data = await responseJson(res);
           if (myTurn !== turnId) return; // w międzyczasie reset lub przerwanie
           await handleTurn(data, true, speechEnd);
         } catch (err) {
@@ -595,6 +595,24 @@
         if (continueListening && $("autoListen").checked) startListening();
       }
 
+      async function apiFetch(url, options = {}) {
+        try {
+          return await fetch(url, options);
+        } catch (err) {
+          throw new Error("Nie można połączyć się z serwerem. Sprawdź, czy backend działa.");
+        }
+      }
+
+      async function responseJson(res) {
+        const contentType = res.headers.get("content-type") || "";
+        if (!contentType.includes("application/json")) {
+          const body = await res.text();
+          throw new Error(`Serwer zwrócił niepoprawną odpowiedź (HTTP ${res.status}): ${body.slice(0, 180)}`);
+        }
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.detail || `Błąd serwera HTTP ${res.status}`);
+        return data;
+      }
       function playReply(b64, onPlaying) {
         return new Promise((resolve) => {
           if (!b64) return resolve();
@@ -606,17 +624,7 @@
         });
       }
 
-      $("greetingBtn").onclick = async () => {
-        try {
-          const res = await apiFetch("/api/greeting");
-          const data = await responseJson(res);
-          if (data.audio_base64) await playReply(data.audio_base64);
-          $("greetingBtn").hidden = true;
-        } catch (err) {
-          setState("idle");
-          addMsg("bot", "Błąd: " + err.message);
-        }
-      };
+
 
       function stopEverything() {
         turnId++;
@@ -644,7 +652,7 @@
             body: JSON.stringify({ text }),
           });
           if (myTurn !== turnId) return;
-          const data = await res.json();
+          const data = await responseJson(res);
           data.transcript = ""; // tekst użytkownika już jest na czacie
           await handleTurn(data, false);
         } catch (err) {
